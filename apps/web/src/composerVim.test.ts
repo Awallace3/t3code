@@ -4,6 +4,7 @@ import {
   createVimState,
   handleVimKey,
   isVimVisualMode,
+  vimBlockSpans,
   vimCaretSpan,
   vimModeLabel,
   vimPendingLabel,
@@ -550,6 +551,65 @@ describe("caret and selection spans", () => {
       start: 0,
       end: 15,
     });
+  });
+});
+
+describe("visual block spans", () => {
+  const spansFor = (marked: string, keys: string) => {
+    const editor = new Editor(marked).press(keys);
+    return vimBlockSpans(editor.state, {
+      text: editor.text,
+      cursor: editor.cursor,
+      tokens: editor.tokens,
+    });
+  };
+
+  it("reports one span per line, covering only the block columns", () => {
+    // "abcd\nabcd\nabcd": columns 1..2 on all three lines.
+    expect(spansFor("a|bcd\nabcd\nabcd", "<C-v>jjl")).toEqual([
+      { start: 1, end: 3 },
+      { start: 6, end: 8 },
+      { start: 11, end: 13 },
+    ]);
+  });
+
+  it("reports nothing for a mode that is not visual block", () => {
+    expect(spansFor("a|bc", "vl")).toBeNull();
+    expect(spansFor("a|bc", "Vl")).toBeNull();
+    expect(spansFor("a|bc", "l")).toBeNull();
+  });
+
+  it("omits lines too short to reach the block, as an edit would", () => {
+    expect(spansFor("abc|d\nab\nabcd", "<C-v>jj")).toEqual([
+      { start: 3, end: 4 },
+      { start: 11, end: 12 },
+    ]);
+  });
+
+  it("matches the text a block delete removes", () => {
+    const spans = spansFor("|abcd\nabcd", "<C-v>jl") ?? [];
+    const text = "abcd\nabcd";
+    expect(spans.map((span) => text.slice(span.start, span.end))).toEqual(["ab", "ab"]);
+    expect(edit("|abcd\nabcd", "<C-v>jld")).toBe("|cd\ncd");
+  });
+
+  it("covers a whole inline token a column only clips", () => {
+    const editor = new Editor("|x @src/app.ts\ny @src/app.ts", {
+      tokens: [
+        { start: 2, end: 13 },
+        { start: 16, end: 27 },
+      ],
+    }).press("<C-v>j3l");
+    expect(
+      vimBlockSpans(editor.state, {
+        text: editor.text,
+        cursor: editor.cursor,
+        tokens: editor.tokens,
+      }),
+    ).toEqual([
+      { start: 0, end: 13 },
+      { start: 14, end: 27 },
+    ]);
   });
 });
 

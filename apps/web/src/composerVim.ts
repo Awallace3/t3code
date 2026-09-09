@@ -1130,15 +1130,31 @@ function visualLineRange(doc: VimDoc, state: VimState): OperatorRange {
 
 /**
  * The span of prompt text a visual selection covers, for the client to
- * highlight. Visual block reports its bounding span rather than the exact
- * rectangle: a Lexical range selection cannot describe one, and the mode
- * label is what tells the user which columns an edit will touch.
+ * highlight with one range selection.
+ *
+ * Visual block is deliberately absent: its rectangle is many disjoint spans,
+ * and reporting the bounding span here would highlight columns no edit will
+ * touch. Clients render `vimBlockSpans` instead.
  */
 export function vimVisualSpan(state: VimState, doc: VimDoc): { start: number; end: number } | null {
-  if (!isVimVisualMode(state.mode)) return null;
+  if (state.mode !== "visual" && state.mode !== "visual-line") return null;
   const range =
     state.mode === "visual-line" ? visualLineRange(doc, state) : visualCharRange(doc, state);
   return widenOverTokens(doc, range.start, range.end);
+}
+
+/**
+ * One span per line of a visual-block rectangle, in the order the lines
+ * appear. Exactly the text a block operator would touch, so a client can
+ * paint the rectangle instead of approximating it. Lines too short to reach
+ * the block's first column contribute nothing, matching what an edit does.
+ */
+export function vimBlockSpans(
+  state: VimState,
+  doc: VimDoc,
+): ReadonlyArray<{ start: number; end: number }> | null {
+  if (state.mode !== "visual-block") return null;
+  return blockRows(doc, state).map((row) => widenOverTokens(doc, row.start, row.end));
 }
 
 /**

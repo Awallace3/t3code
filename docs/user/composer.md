@@ -108,13 +108,17 @@ Worth knowing:
 
 - File mentions, skills, citations, and terminal context are single units. A motion never
   lands inside one, and an edit that touches part of one takes the whole chip.
-- Visual block highlights the whole span between its corners rather than the exact
-  rectangle; the mode label is what tells you the edit applies column by column, and a
-  line too short to reach the column is skipped rather than padded.
+- Visual block highlights the exact column rectangle, one line at a time. A line too
+  short to reach the block's first column is skipped rather than padded, and it is left
+  unhighlighted so you can see that before you edit.
 - Registers are the unnamed one only. There is no `:` command line, no search with `/`,
   no marks, and no macros.
 - On Windows and Linux, `Ctrl+V` and `Ctrl+R` belong to vim while you are in normal mode,
   so use the composer's paste shortcut and the browser menu for those instead.
+- A vim browser extension such as Vimium claims keys before any page sees them, so
+  `Esc` and `Ctrl+[` will appear to do nothing here until you exclude the T3 Code origin
+  from it. `Ctrl+[` can also collide with whatever you have bound to previous thread;
+  `Esc` is the reliable way out of insert mode.
 
 ## Voice input on iPhone
 

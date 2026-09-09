@@ -74,6 +74,7 @@ import {
 import {
   INITIAL_VIM_STATE,
   handleVimKey,
+  vimBlockSpans,
   vimCaretSpan,
   vimVisualSpan,
   type VimDoc,
@@ -1442,6 +1443,174 @@ function $applyVimSelection(value: string, state: VimState, doc: VimDoc): void {
 }
 
 /**
+ * DOM position for a collapsed composer offset, walked from the rendered
+ * prompt rather than from Lexical's node tree, because the caller needs a
+ * live `Range` to measure and not a selection to set.
+ *
+ * A `<br>` is the one character a line break contributes, and an inline
+ * token's decorator element is one character whose interior is never entered.
+ */
+function domPositionForComposerOffset(
+  root: HTMLElement,
+  offset: number,
+): { node: Node; offset: number } | null {
+  let remaining = offset;
+  const walk = (parent: Node): { node: Node; offset: number } | null => {
+    const children = Array.from(parent.childNodes);
+    for (const [index, child] of children.entries()) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const length = (child as Text).data.length;
+        if (remaining <= length) return { node: child, offset: remaining };
+        remaining -= length;
+        continue;
+      }
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.tagName === "BR" || child.hasAttribute("data-lexical-decorator")) {
+        if (remaining === 0) return { node: parent, offset: index };
+        remaining -= 1;
+        continue;
+      }
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root);
+}
+
+interface ComposerVimBlockRect {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+function composerVimBlockRectsEqual(
+  a: ReadonlyArray<ComposerVimBlockRect>,
+  b: ReadonlyArray<ComposerVimBlockRect>,
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (rect, index) =>
+        rect.top === b[index]?.top &&
+        rect.left === b[index]?.left &&
+        rect.width === b[index]?.width &&
+        rect.height === b[index]?.height,
+    )
+  );
+}
+
+/**
+ * The visual-block rectangle.
+ *
+ * One range selection cannot describe a rectangle and browsers render only
+ * the first of several, so the exact columns are measured per line and
+ * painted here. Measuring is driven by editor updates, scrolls, and resizes
+ * only — nothing repaints while the block sits still.
+ */
+function ComposerVimBlockOverlay(props: {
+  state: VimState;
+  terminalContexts: ReadonlyArray<TerminalContextDraft>;
+}) {
+  const [editor] = useLexicalComposerContext();
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const [rects, setRects] = useState<ReadonlyArray<ComposerVimBlockRect>>([]);
+  const active = props.state.mode === "visual-block";
+
+  const measure = useEffectEvent(() => {
+    const overlay = overlayRef.current;
+    const root = editor.getRootElement();
+    if (!overlay || !root || props.state.mode !== "visual-block") {
+      setRects((current) => (current.length === 0 ? current : []));
+      return;
+    }
+
+    let value = "";
+    let spans: ReadonlyArray<{ start: number; end: number }> = [];
+    editor.getEditorState().read(() => {
+      value = $getRoot().getTextContent();
+      spans =
+        vimBlockSpans(props.state, {
+          text: value,
+          cursor: clampExpandedCursor(value, $readVimCursorFromEditorState(0)),
+          tokens: composerInlineTokenSpans(value, props.terminalContexts),
+        }) ?? [];
+    });
+
+    const origin = overlay.getBoundingClientRect();
+    const next: ComposerVimBlockRect[] = [];
+    for (const span of spans) {
+      const start = domPositionForComposerOffset(
+        root,
+        collapseExpandedComposerCursor(value, span.start),
+      );
+      const end = domPositionForComposerOffset(
+        root,
+        collapseExpandedComposerCursor(value, span.end),
+      );
+      if (!start || !end) continue;
+      const range = document.createRange();
+      try {
+        range.setStart(start.node, start.offset);
+        range.setEnd(end.node, end.offset);
+      } catch {
+        continue;
+      }
+      // A logical line that soft-wraps reports one rect per visual line.
+      for (const rect of Array.from(range.getClientRects())) {
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        next.push({
+          top: rect.top - origin.top,
+          left: rect.left - origin.left,
+          width: rect.width,
+          height: rect.height,
+        });
+      }
+    }
+    setRects((current) => (composerVimBlockRectsEqual(current, next) ? current : next));
+  });
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(measure);
+    if (!active) {
+      // The same pass clears the rectangle on the way out of the mode.
+      return () => cancelAnimationFrame(frame);
+    }
+    const root = editor.getRootElement();
+    const unregisterUpdate = editor.registerUpdateListener(() => measure());
+    const onScroll = () => measure();
+    root?.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(() => measure());
+    if (root) observer.observe(root);
+    return () => {
+      cancelAnimationFrame(frame);
+      unregisterUpdate();
+      root?.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  }, [active, editor]);
+
+  return (
+    <div
+      ref={overlayRef}
+      aria-hidden="true"
+      data-composer-vim-block-overlay={active ? "true" : undefined}
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+    >
+      {rects.map((rect) => (
+        // Geometry is the identity: two rows of one rectangle never share it.
+        <div
+          key={`${rect.top}:${rect.left}:${rect.width}:${rect.height}`}
+          className="absolute bg-primary/35"
+          style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
  * Modal editing for the prompt.
  *
  * Registered above every other key handler so normal and visual mode own the
@@ -2224,9 +2393,11 @@ function ComposerPromptEditorInner({
                   // stays readable.
                   vimModalMode === "normal" &&
                     "caret-transparent selection:bg-primary selection:text-primary-foreground",
-                  vimModalMode !== null &&
-                    vimModalMode !== "normal" &&
+                  (vimModalMode === "visual" || vimModalMode === "visual-line") &&
                     "caret-transparent selection:bg-primary/35",
+                  // The block rectangle is painted by the overlay, so the
+                  // native selection must not tint anything here.
+                  vimModalMode === "visual-block" && "caret-transparent selection:bg-transparent",
                   className,
                 )}
                 data-testid="composer-editor"
@@ -2290,6 +2461,9 @@ function ComposerPromptEditorInner({
             }
             ErrorBoundary={LexicalErrorBoundary}
           />
+          {vimEnabled ? (
+            <ComposerVimBlockOverlay state={resolvedVimState} terminalContexts={terminalContexts} />
+          ) : null}
           <OnChangePlugin onChange={handleEditorChange} />
           <ComposerCommandKeyPlugin {...(onCommandKeyDown ? { onCommandKeyDown } : {})} />
           <ComposerVimPlugin
