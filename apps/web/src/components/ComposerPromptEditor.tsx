@@ -1879,6 +1879,16 @@ function ComposerPromptEditorInner({
   editorRef,
 }: ComposerPromptEditorProps) {
   const [editor] = useLexicalComposerContext();
+  const resolvedVimState = vimState ?? INITIAL_VIM_STATE;
+  /**
+   * The mode the prompt is *visibly* in, or null while ordinary typing owns
+   * it. Normal and visual mode render the caret as a selection, and the
+   * browser hides the blinking caret whenever one exists — against the
+   * default pale `::selection` that reads as a composer which lost focus, so
+   * the modal modes paint their own.
+   */
+  const vimModalMode =
+    vimEnabled && resolvedVimState.mode !== "insert" ? resolvedVimState.mode : null;
   const onChangeRef = useRef(onChange);
   const onVisibleSelectionChangeRef = useRef(onVisibleSelectionChange);
   const initialCursor = clampCollapsedComposerCursor(value, cursor);
@@ -2209,9 +2219,18 @@ function ComposerPromptEditorInner({
                 className={cn(
                   // The wrapper owns the appearance preference; keep everything else here.
                   "block max-h-50 min-h-17.5 w-full overflow-y-auto whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none",
+                  // A solid block on the single character normal mode sits on,
+                  // and a softer wash over a visual range so a wide selection
+                  // stays readable.
+                  vimModalMode === "normal" &&
+                    "caret-transparent selection:bg-primary selection:text-primary-foreground",
+                  vimModalMode !== null &&
+                    vimModalMode !== "normal" &&
+                    "caret-transparent selection:bg-primary/35",
                   className,
                 )}
                 data-testid="composer-editor"
+                data-vim-mode={vimModalMode ?? undefined}
                 aria-placeholder={placeholder}
                 placeholder={<span />}
                 onKeyDown={(event) => {
@@ -2275,7 +2294,7 @@ function ComposerPromptEditorInner({
           <ComposerCommandKeyPlugin {...(onCommandKeyDown ? { onCommandKeyDown } : {})} />
           <ComposerVimPlugin
             enabled={vimEnabled}
-            state={vimState ?? INITIAL_VIM_STATE}
+            state={resolvedVimState}
             onStateChange={onVimStateChange ?? noopVimStateChange}
             terminalContexts={terminalContexts}
             skills={skills}
