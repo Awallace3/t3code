@@ -174,6 +174,8 @@ import {
 import { measureRestingComposerControls } from "./restingComposerControlsMeasurement";
 import { observeResponsiveBreakpointFade, usePanelAnimationSettings } from "../../panelAnimations";
 import { type ComposerPromptEditorHandle, ComposerPromptEditor } from "../ComposerPromptEditor";
+import { ComposerVimModeIndicator } from "./ComposerVimModeIndicator";
+import { createVimState, type VimState } from "~/composerVim";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { type ComposerCommandItem, ComposerCommandMenu } from "./ComposerCommandMenu";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
@@ -1967,6 +1969,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Refs
   // ------------------------------------------------------------------
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
+  // One source of truth for modal editing: the plugin reads this state and
+  // the indicator shows it, so the two can never disagree. Turning the
+  // setting off leaves it untouched, which is why turning it back on resumes
+  // in the mode the user left rather than in a mode nothing reported.
+  const [vimState, setVimState] = useState<VimState>(createVimState);
+  // Normal and visual mode render as a selection, so the editor stops
+  // reporting a collapsed caret and trigger detection would run against a
+  // stale offset. No caret, no `@`/`/`/`$` menu. The mode is kept in a ref
+  // because the editor reports a change before React commits the new state,
+  // and it is only trusted while the setting is on, so switching vim off in
+  // normal mode does not strand the menus.
+  const isVimModalRef = useRef(false);
+  const onVimStateChange = useCallback((next: VimState) => {
+    setVimState(next);
+    isVimModalRef.current = next.mode !== "insert";
+    if (isVimModalRef.current) setComposerTrigger(null);
+  }, []);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerFooterControlsRef = useRef<HTMLDivElement>(null);
@@ -2695,12 +2714,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cursorAdjacentToMention: boolean,
       terminalContextIds: string[],
     ) => {
+      const vimModalActive = settings.composerVimModeEnabled && isVimModalRef.current;
       expandComposerForEditorChange();
       if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
         if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
         setComposerCursor(nextCursor);
         setComposerTrigger(
-          cursorAdjacentToMention ? null : detectComposerTrigger(nextPrompt, expandedCursor),
+          vimModalActive || cursorAdjacentToMention
+            ? null
+            : detectComposerTrigger(nextPrompt, expandedCursor),
         );
         onChangeActivePendingUserInputCustomAnswer(
           activePendingProgress.activeQuestion.id,
@@ -2727,7 +2749,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       setComposerCursor(nextCursor);
       setComposerTrigger(
-        cursorAdjacentToMention ? null : detectComposerTrigger(nextPrompt, expandedCursor),
+        vimModalActive || cursorAdjacentToMention
+          ? null
+          : detectComposerTrigger(nextPrompt, expandedCursor),
       );
     },
     [
@@ -2740,6 +2764,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerDraftTarget,
       composerTerminalContexts,
       setComposerDraftTerminalContexts,
+      settings.composerVimModeEnabled,
     ],
   );
 
@@ -3059,6 +3084,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       setComposerSubmissionError(submission.validationMessage);
       if (!submission.didDispatch) return;
+      // The next message is typed, not commanded: a sent prompt reopens in
+      // insert mode the way the composer does without vim.
+      onVimStateChange(createVimState());
       if (shouldBlurMobileComposerOnSubmit()) {
         blurMobileComposerAfterSend();
       }
@@ -3071,6 +3099,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       isSendDisabled,
       noProviderAvailable,
       onSend,
+      onVimStateChange,
       promptRef,
       shouldBlurMobileComposerOnSubmit,
     ],
@@ -5696,6 +5725,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       : []
                   }
                   skills={selectedProviderSkills}
+                  vimEnabled={settings.composerVimModeEnabled}
+                  vimState={vimState}
                   containerClassName={cn(isComposerResting && "min-w-0 flex-1")}
                   className={cn(
                     showMobilePendingAnswerActions && "max-sm:pb-11",
@@ -5709,6 +5740,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onRemoveTerminalContext={removeComposerTerminalContextFromDraft}
                   onChange={onPromptChange}
                   onVisibleSelectionChange={expandComposerForEditorChange}
+                  onVimStateChange={onVimStateChange}
                   onCommandKeyDown={onComposerCommandKey}
                   onPageScrollKeyDown={onPageScrollKeyDown}
                   onPageScrollKeyUp={onPageScrollKeyUp}
@@ -5800,6 +5832,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isComposerResting && "hidden",
                   )}
                 >
+                  {settings.composerVimModeEnabled ? (
+                    <ComposerVimModeIndicator state={vimState} />
+                  ) : null}
                   {composerControlsInStrip ? null : composerControls}
                 </div>
 

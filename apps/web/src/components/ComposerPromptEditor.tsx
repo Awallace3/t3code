@@ -27,6 +27,7 @@ import {
   KEY_DOWN_COMMAND,
   KEY_ENTER_COMMAND,
   KEY_TAB_COMMAND,
+  COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
   KEY_BACKSPACE_COMMAND,
@@ -36,7 +37,9 @@ import {
   $getNodeByKey,
   HISTORY_MERGE_TAG,
   HISTORY_PUSH_TAG,
+  REDO_COMMAND,
   SKIP_DOM_SELECTION_TAG,
+  UNDO_COMMAND,
   DecoratorNode,
   type ElementNode,
   type LexicalNode,
@@ -69,6 +72,15 @@ import {
   splitPromptIntoComposerSegments,
 } from "~/composer-editor-mentions";
 import {
+  INITIAL_VIM_STATE,
+  handleVimKey,
+  vimCaretSpan,
+  vimVisualSpan,
+  type VimDoc,
+  type VimState,
+  type VimTokenSpan,
+} from "~/composerVim";
+import {
   INLINE_TERMINAL_CONTEXT_PLACEHOLDER,
   type TerminalContextDraft,
 } from "~/lib/terminalContext";
@@ -97,6 +109,7 @@ import {
   type ComposerCitationCommentTarget,
 } from "./ComposerCitationNode";
 
+const noopVimStateChange = () => {};
 const COMPOSER_EDITOR_HMR_KEY = `composer-editor-${Math.random().toString(36).slice(2)}`;
 const SURROUND_SYMBOLS: [string, string][] = [
   ["(", ")"],
@@ -917,6 +930,7 @@ interface ComposerPromptEditorProps {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   skills: ReadonlyArray<ServerProviderSkill>;
   disabled: boolean;
+  vimEnabled: boolean;
   placeholder: string;
   containerClassName?: string;
   className?: string;
@@ -930,6 +944,13 @@ interface ComposerPromptEditorProps {
     terminalContextIds: string[],
   ) => void;
   onVisibleSelectionChange?: () => void;
+  /**
+   * Current vim mode state, owned by the composer so that sending a prompt
+   * can put modal editing back in insert mode, where typing works. Surfaces
+   * that never enable vim can leave both out.
+   */
+  vimState?: VimState;
+  onVimStateChange?: (state: VimState) => void;
   onCommandKeyDown?: (
     key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
     event: KeyboardEvent,
@@ -1346,6 +1367,211 @@ function ComposerChipSelectionPlugin() {
   return null;
 }
 
+/**
+ * Expanded-offset spans of the inline tokens in `value`. Vim treats each as
+ * one atomic unit, so a motion never parks inside `@src/app.ts` and an
+ * operator never deletes half of it. One-character tokens need no span.
+ */
+function composerInlineTokenSpans(
+  value: string,
+  terminalContexts: ReadonlyArray<TerminalContextDraft>,
+): VimTokenSpan[] {
+  const spans: VimTokenSpan[] = [];
+  let offset = 0;
+  for (const segment of splitPromptIntoComposerSegments(value, terminalContexts)) {
+    const length =
+      segment.type === "text"
+        ? segment.text.length
+        : segment.type === "skill"
+          ? segment.name.length + 1
+          : segment.type === "terminal-context"
+            ? 1
+            : segment.source.length;
+    if (segment.type !== "text" && length > 1) {
+      spans.push({ start: offset, end: offset + length });
+    }
+    offset += length;
+  }
+  return spans;
+}
+
+/**
+ * The vim caret, read back from the editor selection.
+ *
+ * Normal and visual mode both render as a non-collapsed selection whose focus
+ * is the vim caret, so the focus point — not the collapsed-only reader used
+ * elsewhere in this file — is what the engine needs on the next key.
+ */
+function $readVimCursorFromEditorState(fallback: number): number {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return fallback;
+  const offset = getExpandedAbsoluteOffsetForPoint(
+    selection.focus.getNode(),
+    selection.focus.offset,
+  );
+  return Math.max(0, Math.min(offset, $getRoot().getTextContent().length));
+}
+
+/**
+ * Render the vim caret with the editor's own selection.
+ *
+ * Normal mode sits *on* a character, so it becomes a one-character selection
+ * whose focus is the vim caret — the composer keeps reporting the caret the
+ * user thinks it has, and the highlight reads as a block cursor. Visual modes
+ * anchor at the fixed end so the focus stays on the end that moves. Visual
+ * block reports its bounding span: a range selection cannot describe a
+ * rectangle, and the mode label is what names the columns an edit will touch.
+ */
+function $applyVimSelection(value: string, state: VimState, doc: VimDoc): void {
+  const collapsed = (offset: number) => collapseExpandedComposerCursor(value, offset);
+  const visual = vimVisualSpan(state, doc);
+  if (visual) {
+    const forward = doc.cursor >= state.anchor;
+    $setSelectionRangeAtComposerOffsets(
+      collapsed(forward ? visual.start : visual.end),
+      collapsed(forward ? visual.end : visual.start),
+    );
+    return;
+  }
+  const caret = vimCaretSpan(state, doc);
+  if (caret) {
+    $setSelectionRangeAtComposerOffsets(collapsed(caret.end), collapsed(caret.start));
+    return;
+  }
+  $setSelectionAtComposerOffset(collapsed(doc.cursor));
+}
+
+/**
+ * Modal editing for the prompt.
+ *
+ * Registered above every other key handler so normal and visual mode own the
+ * keyboard: a key the grammar knows is executed, and a key it does not know
+ * is swallowed rather than typed. Keys the engine declines — Enter, Tab, the
+ * modifier shortcuts — fall through untouched, which is why sending a prompt
+ * and the slash menus keep working. Undo and redo are handed to the editor's
+ * own history so one `u` reverts one vim change, insert sessions included.
+ */
+function ComposerVimPlugin(props: {
+  enabled: boolean;
+  state: VimState;
+  onStateChange: (state: VimState) => void;
+  terminalContexts: ReadonlyArray<TerminalContextDraft>;
+  skills: ReadonlyArray<ServerProviderSkill>;
+}) {
+  const [editor] = useLexicalComposerContext();
+  const skillMetadata = useMemo(() => skillMetadataByName(props.skills), [props.skills]);
+
+  const readDoc = useEffectEvent((): VimDoc => {
+    let doc: VimDoc = { text: "", cursor: 0, tokens: [] };
+    editor.getEditorState().read(() => {
+      const value = $getRoot().getTextContent();
+      doc = {
+        text: value,
+        cursor: clampExpandedCursor(value, $readVimCursorFromEditorState(0)),
+        tokens: composerInlineTokenSpans(value, props.terminalContexts),
+      };
+    });
+    return doc;
+  });
+
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent): boolean => {
+    if (event.isComposing || event.keyCode === 229) return false;
+    const doc = readDoc();
+    const outcome = handleVimKey(props.state, doc, {
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+    });
+    if (outcome.state !== props.state) props.onStateChange(outcome.state);
+    if (!outcome.handled) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (outcome.history) {
+      const command = outcome.history.direction === "undo" ? UNDO_COMMAND : REDO_COMMAND;
+      for (let step = 0; step < outcome.history.count; step += 1) {
+        editor.dispatchCommand(command, undefined);
+      }
+      return true;
+    }
+
+    const nextValue = outcome.text;
+    // A key that only advanced a pending command (`d` waiting for a motion,
+    // or one the grammar rejected) changes nothing on screen. Writing the
+    // selection anyway would dirty the editor on every swallowed keystroke.
+    if (
+      nextValue === null &&
+      outcome.cursor === doc.cursor &&
+      outcome.state.mode === props.state.mode &&
+      outcome.state.anchor === props.state.anchor
+    ) {
+      return true;
+    }
+    editor.update(
+      () => {
+        if (nextValue !== null) {
+          $setComposerEditorPrompt(nextValue, props.terminalContexts, skillMetadata);
+        }
+        const value = nextValue ?? doc.text;
+        $applyVimSelection(value, outcome.state, {
+          text: value,
+          cursor: outcome.cursor,
+          tokens:
+            nextValue === null
+              ? doc.tokens
+              : composerInlineTokenSpans(value, props.terminalContexts),
+        });
+      },
+      // One vim command is one undo step, which is what `u` then reverts.
+      nextValue === null ? {} : { tag: HISTORY_PUSH_TAG },
+    );
+    return true;
+  });
+
+  const reapplyBlockCaret = useEffectEvent(() => {
+    if (props.state.mode !== "normal") return;
+    const doc = readDoc();
+    if (!vimCaretSpan(props.state, doc)) return;
+    editor.update(() => {
+      $applyVimSelection(doc.text, props.state, doc);
+    });
+  });
+
+  // A click leaves a plain caret behind; give it the block shape back so the
+  // character `x` or `r` is about to touch is the one that looks selected.
+  // Applying it is deferred out of the update it observed, and re-reads the
+  // document then, so a selection written here is never one update stale.
+  const restoreBlockCaret = useEffectEvent((editorState: EditorState) => {
+    if (props.state.mode !== "normal") return;
+    const isCollapsed = editorState.read(() => {
+      const selection = $getSelection();
+      return $isRangeSelection(selection) && selection.isCollapsed();
+    });
+    if (!isCollapsed) return;
+    queueMicrotask(reapplyBlockCaret);
+  });
+
+  useEffect(() => {
+    if (!props.enabled) return;
+    const unregisterKeyDown = editor.registerCommand(
+      KEY_DOWN_COMMAND,
+      (event) => handleKeyDown(event),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    const unregisterUpdate = editor.registerUpdateListener(({ editorState }) =>
+      restoreBlockCaret(editorState),
+    );
+    return () => {
+      unregisterKeyDown();
+      unregisterUpdate();
+    };
+  }, [editor, props.enabled]);
+
+  return null;
+}
+
 function ComposerInlineTokenPastePlugin() {
   const [editor] = useLexicalComposerContext();
 
@@ -1634,6 +1860,7 @@ function ComposerPromptEditorInner({
   terminalContexts,
   skills,
   disabled,
+  vimEnabled,
   placeholder,
   containerClassName,
   className,
@@ -1641,6 +1868,8 @@ function ComposerPromptEditorInner({
   onRemoveTerminalContext,
   onChange,
   onVisibleSelectionChange,
+  vimState,
+  onVimStateChange,
   onCommandKeyDown,
   onPageScrollKeyDown,
   onPageScrollKeyUp,
@@ -2044,6 +2273,13 @@ function ComposerPromptEditorInner({
           />
           <OnChangePlugin onChange={handleEditorChange} />
           <ComposerCommandKeyPlugin {...(onCommandKeyDown ? { onCommandKeyDown } : {})} />
+          <ComposerVimPlugin
+            enabled={vimEnabled}
+            state={vimState ?? INITIAL_VIM_STATE}
+            onStateChange={onVimStateChange ?? noopVimStateChange}
+            terminalContexts={terminalContexts}
+            skills={skills}
+          />
           <ComposerSurroundSelectionPlugin terminalContexts={terminalContexts} skills={skills} />
           <ComposerHomeEndKeyPlugin />
           <ComposerInlineTokenArrowPlugin />
@@ -2064,6 +2300,7 @@ export function ComposerPromptEditor({
   terminalContexts,
   skills,
   disabled,
+  vimEnabled,
   placeholder,
   containerClassName,
   className,
@@ -2071,6 +2308,8 @@ export function ComposerPromptEditor({
   onRemoveTerminalContext,
   onChange,
   onVisibleSelectionChange,
+  vimState,
+  onVimStateChange,
   onCommandKeyDown,
   onPageScrollKeyDown,
   onPageScrollKeyUp,
@@ -2114,11 +2353,14 @@ export function ComposerPromptEditor({
         terminalContexts={terminalContexts}
         skills={skills}
         disabled={disabled}
+        vimEnabled={vimEnabled}
         placeholder={placeholder}
         {...(containerClassName ? { containerClassName } : {})}
         onRemoveTerminalContext={onRemoveTerminalContext}
         onChange={onChange}
         {...(onVisibleSelectionChange ? { onVisibleSelectionChange } : {})}
+        {...(vimState ? { vimState } : {})}
+        {...(onVimStateChange ? { onVimStateChange } : {})}
         onPaste={onPaste}
         {...(onCitationSubmitAndSend ? { onCitationSubmitAndSend } : {})}
         editorRef={editorRef}

@@ -37,6 +37,7 @@ function composer(value: string) {
       terminalContexts={[]}
       skills={[]}
       disabled={false}
+      vimEnabled={false}
       placeholder="Write a prompt"
       onRemoveTerminalContext={() => {}}
       onChange={() => {}}

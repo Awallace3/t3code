@@ -80,6 +80,42 @@ Stashes containing uploaded files must be restored in their original environment
 Those files are retained for 24 hours. After an upload expires, restore the prompt
 and use **Attach again** or remove the missing file before sending.
 
+## Vim mode
+
+Turn on **Settings → General → Vim mode in the composer** on web and desktop to edit the
+prompt with vim motions. The composer footer shows the current mode: `INSERT`, `NORMAL`,
+`VISUAL`, `V-LINE`, or `V-BLOCK`, along with a command you are part-way through typing
+such as `2d`. The composer opens in insert mode, and sending a message returns to insert
+mode so your next prompt is typed, not commanded.
+
+`Esc` or `Ctrl+[` leaves insert mode. `Enter` still sends the message from every mode, and
+`Tab` and the `Cmd`/`Ctrl` shortcuts keep working, so nothing you rely on is captured. In
+normal and visual mode a key with no vim meaning is ignored instead of typed.
+
+What is supported:
+
+- **Enter insert mode:** `i`, `I`, `a`, `A`, `o`, `O`
+- **Motions:** `h j k l`, `0 ^ $ _`, `w W b B e E`, `gg G`, `{ }`, `%`, `f F t T` with `;`
+  and `,`, all with counts
+- **Operators:** `d`, `c`, `y` with any motion, with `dd`/`cc`/`yy`, and with the text
+  objects `iw aw iW aW`, `i" a"`, `i' a'`, ``i` a` ``, `i( a(`, `i[ a[`, `i{ a{`
+- **Single-key edits:** `x X s S D C Y`, `r{char}`, `~`, `J`, `gJ`, `p`, `P`
+- **Selections:** `v`, `V`, `Ctrl+V`, `o` to swap ends, then `d x y c s D X Y C S`. In
+  visual block, `I` and `A` insert the same text on every selected line.
+- **Undo, redo, repeat:** `u`, `Ctrl+R`, and `.` to repeat the last change
+
+Worth knowing:
+
+- File mentions, skills, citations, and terminal context are single units. A motion never
+  lands inside one, and an edit that touches part of one takes the whole chip.
+- Visual block highlights the whole span between its corners rather than the exact
+  rectangle; the mode label is what tells you the edit applies column by column, and a
+  line too short to reach the column is skipped rather than padded.
+- Registers are the unnamed one only. There is no `:` command line, no search with `/`,
+  no marks, and no macros.
+- On Windows and Linux, `Ctrl+V` and `Ctrl+R` belong to vim while you are in normal mode,
+  so use the composer's paste shortcut and the browser menu for those instead.
+
 ## Voice input on iPhone
 
 On supported iPhones with iOS 26 or later, use the composer's microphone to record,

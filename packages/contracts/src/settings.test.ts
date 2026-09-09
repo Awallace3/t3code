@@ -427,6 +427,18 @@ describe("ClientSettings composer collapse", () => {
   });
 });
 
+describe("ClientSettings composer vim mode", () => {
+  it("defaults off and accepts opting in", () => {
+    expect(decodeClientSettings({}).composerVimModeEnabled).toBe(false);
+    expect(decodeClientSettings({ composerVimModeEnabled: true }).composerVimModeEnabled).toBe(
+      true,
+    );
+    expect(decodeClientSettingsPatch({ composerVimModeEnabled: true }).composerVimModeEnabled).toBe(
+      true,
+    );
+  });
+});
+
 describe("ServerSettings thread settlement", () => {
   it("defaults merge settlement on and inactivity settlement to three days", () => {
     const settings = decodeServerSettings({});

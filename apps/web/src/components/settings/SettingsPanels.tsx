@@ -545,6 +545,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ...(settings.composerCollapseOnScroll !== DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll
         ? ["Collapse composer on scroll"]
         : []),
+      ...(settings.composerVimModeEnabled !== DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled
+        ? ["Vim mode in the composer"]
+        : []),
       ...(settings.contextWindowMeterEnabled !== DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled
         ? ["Context window indicator"]
         : []),
@@ -603,6 +606,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.confirmThreadDelete,
       settings.confirmThreadUnpin,
       settings.composerCollapseOnScroll,
+      settings.composerVimModeEnabled,
       settings.addProjectBaseDirectory,
       settings.defaultThreadEnvMode,
       settings.newWorktreesStartFromOrigin,
@@ -708,6 +712,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerCollapseOnScroll: DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll,
+      composerVimModeEnabled: DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled,
       contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
@@ -2366,6 +2371,32 @@ export function GeneralSettingsPanel() {
                 updateSettings({ composerCollapseOnScroll: Boolean(checked) })
               }
               aria-label="Collapse composer on scroll"
+            />
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("composer-vim-mode")}
+          description="Edit the prompt with vim motions. Escape leaves insert mode; the composer footer shows the current mode. Enter still sends."
+          resetAction={
+            settings.composerVimModeEnabled !== DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled ? (
+              <SettingResetButton
+                label="vim mode"
+                onClick={() =>
+                  updateSettings({
+                    composerVimModeEnabled: DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.composerVimModeEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerVimModeEnabled: Boolean(checked) })
+              }
+              aria-label="Vim mode in the composer"
             />
           }
         />

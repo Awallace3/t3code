@@ -221,6 +221,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["composer rest resting scroll wheel conversation timeline shrink minimize"],
   },
   {
+    id: "composer-vim-mode",
+    title: "Vim mode in the composer",
+    to: "/settings/general",
+    searchTerms: ["vim modal normal visual insert motions keybindings hjkl esc composer prompt"],
+  },
+  {
     id: "provider-update-checks",
     title: "Provider update checks",
     to: "/settings/general",
