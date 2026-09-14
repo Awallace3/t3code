@@ -48,6 +48,7 @@ import {
   PaletteIcon,
   SettingsIcon,
   SquarePenIcon,
+  TerminalIcon,
   TextSearchIcon,
 } from "lucide-react";
 import {
@@ -95,6 +96,8 @@ import {
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
 import { onOpenCommandPalette } from "../commandPaletteBus";
+import { openWorkmuxDialog } from "../workmuxBus";
+import { workmuxPullSession, workmuxStatus } from "../state/workmux";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
@@ -590,6 +593,12 @@ function OpenCommandPaletteDialog(props: {
   const { environments } = useEnvironments();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const pullWorkmuxSession = useAtomCommand(workmuxPullSession, {
+    reportFailure: false,
+  });
+  const workmuxStatusQuery = useEnvironmentQuery(
+    primaryEnvironmentId ? workmuxStatus({ environmentId: primaryEnvironmentId, input: {} }) : null,
+  );
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -1726,6 +1735,98 @@ function OpenCommandPaletteDialog(props: {
         });
       },
     });
+  }
+
+  if (workmuxStatusQuery.data?.available) {
+    const workmuxAgents = workmuxStatusQuery.data.agents;
+    actionItems.push({
+      kind: "action",
+      value: "action:workmux-agents",
+      searchTerms: ["workmux", "tmux", "agents", "sessions", "worktrees", "external", "terminal"],
+      title: "View Workmux agents",
+      description:
+        workmuxAgents.length > 0
+          ? `${workmuxAgents.length} active agent${workmuxAgents.length === 1 ? "" : "s"}`
+          : "No active agents",
+      icon: <TerminalIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openWorkmuxDialog();
+      },
+    });
+
+    for (const agent of workmuxAgents) {
+      actionItems.push({
+        kind: "action",
+        value: `action:workmux-pull:${agent.workdir}`,
+        searchTerms: [
+          "workmux",
+          "pull",
+          agent.worktree,
+          agent.agentKind,
+          ...(agent.branch ? [agent.branch] : []),
+          ...(agent.title ? [agent.title] : []),
+          ...(agent.project ? [agent.project] : []),
+        ],
+        title: (
+          <>
+            Pull <span className="font-semibold">{agent.worktree}</span>
+          </>
+        ),
+        description: `Workmux${agent.branch ? ` · ${agent.branch}` : ""} · ${agent.status} · ${agent.title || agent.agentKind}`,
+        icon: <TerminalIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          if (!primaryEnvironmentId) return;
+          try {
+            const res = await pullWorkmuxSession({
+              environmentId: primaryEnvironmentId,
+              input: {
+                worktree: agent.worktree,
+                workdir: agent.workdir,
+                project: agent.project,
+                agentKind: agent.agentKind,
+                title: agent.title,
+              },
+            });
+            if (res._tag === "Success") {
+              if (res.value.threadId) {
+                await navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(
+                    scopeThreadRef(primaryEnvironmentId, res.value.threadId),
+                  ),
+                });
+                toastManager.add({
+                  title: `Imported ${agent.worktree}`,
+                  description:
+                    res.value.importedCount > 0
+                      ? `Imported ${res.value.importedCount} turns into T3 Code`
+                      : `Created thread in T3 Code`,
+                  type: "success",
+                });
+              } else {
+                toastManager.add({
+                  title: `Worktree project ready`,
+                  description: `Project registered for ${agent.worktree}`,
+                  type: "success",
+                });
+              }
+            } else {
+              toastManager.add({
+                title: "Failed to pull session",
+                description: "Could not import workmux session",
+                type: "error",
+              });
+            }
+          } catch (err) {
+            toastManager.add({
+              title: "Failed to pull session",
+              description: err instanceof Error ? err.message : String(err),
+              type: "error",
+            });
+          }
+        },
+      });
+    }
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems });

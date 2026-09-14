@@ -38,6 +38,15 @@ import {
   AgentSessionScanError,
 } from "./agentSessions.ts";
 import {
+  WorkmuxCaptureInput,
+  WorkmuxCaptureResult,
+  WorkmuxError,
+  WorkmuxPullSessionInput,
+  WorkmuxPullSessionResult,
+  WorkmuxStatusInput,
+  WorkmuxStatusResult,
+} from "./workmux.ts";
+import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -253,6 +262,9 @@ export const WS_METHODS = {
   filesystemBrowse: "filesystem.browse",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
+  workmuxStatus: "workmux.status",
+  workmuxCapture: "workmux.capture",
+  workmuxPullSession: "workmux.pullSession",
   assetsCreateUrl: "assets.createUrl",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
@@ -839,6 +851,24 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
   ]),
 });
 
+const WsWorkmuxStatusRpc = Rpc.make(WS_METHODS.workmuxStatus, {
+  payload: WorkmuxStatusInput,
+  success: WorkmuxStatusResult,
+  error: Schema.Union([WorkmuxError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkmuxCaptureRpc = Rpc.make(WS_METHODS.workmuxCapture, {
+  payload: WorkmuxCaptureInput,
+  success: WorkmuxCaptureResult,
+  error: Schema.Union([WorkmuxError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkmuxPullSessionRpc = Rpc.make(WS_METHODS.workmuxPullSession, {
+  payload: WorkmuxPullSessionInput,
+  success: WorkmuxPullSessionResult,
+  error: Schema.Union([WorkmuxError, EnvironmentAuthorizationError]),
+});
+
 const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
   payload: AssetCreateUrlInput,
   success: AssetCreateUrlResult,
@@ -1251,6 +1281,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemBrowseRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsWorkmuxStatusRpc,
+  WsWorkmuxCaptureRpc,
+  WsWorkmuxPullSessionRpc,
   WsAssetsCreateUrlRpc,
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
