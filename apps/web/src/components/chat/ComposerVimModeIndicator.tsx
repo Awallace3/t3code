@@ -1,14 +1,18 @@
-import { memo } from "react";
+import type { ComposerVimStatus } from "@t3tools/client-runtime/composer-editor/vim-extension";
+import type { VimMode } from "@t3tools/client-runtime/composer-editor/vim";
+import { useGT } from "gt-react";
 
-import { vimModeLabel, vimPendingLabel, type VimMode, type VimState } from "~/composerVim";
 import { cn } from "~/lib/utils";
 
-/**
- * Insert is deliberately the quiet one: it is where the composer normally
- * lives, so it should not compete with the prompt. Normal takes the accent,
- * and every visual mode shares one colour because they differ only in what
- * they select.
- */
+// Vim's own names for its modes, which vim shows in English in every language.
+const MODE_LABELS: Record<VimMode, string> = {
+  insert: "INSERT",
+  normal: "NORMAL",
+  visual: "VISUAL",
+  "visual-line": "V-LINE",
+  "visual-block": "V-BLOCK",
+};
+
 const MODE_CLASS_NAMES: Record<VimMode, string> = {
   insert: "bg-muted-foreground/10 text-muted-foreground",
   normal: "bg-primary/15 text-primary",
@@ -17,31 +21,23 @@ const MODE_CLASS_NAMES: Record<VimMode, string> = {
   "visual-block": "bg-warning/15 text-warning",
 };
 
-/**
- * Which vim mode the composer is in, and the half-typed command if there is
- * one. Without it nothing on screen distinguishes "waiting for a motion"
- * from "ignoring your keys".
- */
-export const ComposerVimModeIndicator = memo(function ComposerVimModeIndicator(props: {
-  state: VimState;
-  size?: "sm" | "xs";
-}) {
-  const label = vimModeLabel(props.state.mode);
-  const pending = vimPendingLabel(props.state);
+/** The composer's vim mode and half-typed command, so waiting for a motion never looks like ignored keys. */
+export function ComposerVimModeIndicator({ status }: { status: ComposerVimStatus }) {
+  const gt = useGT();
+  const mode = MODE_LABELS[status.mode];
   return (
     <div
-      data-composer-vim-mode={props.state.mode}
-      role="status"
-      aria-live="polite"
-      aria-label={`Vim ${label} mode`}
+      dir="ltr"
+      data-composer-vim-mode={status.mode}
       className={cn(
-        "flex shrink-0 items-center gap-1 rounded-[var(--control-radius)] px-2 font-medium tracking-wide tabular-nums [font-family:var(--font-mono)]",
-        props.size === "xs" ? "h-5.5 text-[0.625rem]" : "h-7 text-[0.6875rem]",
-        MODE_CLASS_NAMES[props.state.mode],
+        "me-2 flex h-6 shrink-0 items-center gap-1 rounded-(--control-radius) px-1.5 font-mono text-2xs font-medium",
+        MODE_CLASS_NAMES[status.mode],
       )}
     >
-      <span>{label}</span>
-      {pending ? <span className="opacity-70">{pending}</span> : null}
+      <span role="status" aria-label={gt`Vim mode: ${{ mode }}`}>
+        {mode}
+      </span>
+      {status.pending ? <span className="opacity-70">{status.pending}</span> : null}
     </div>
   );
-});
+}

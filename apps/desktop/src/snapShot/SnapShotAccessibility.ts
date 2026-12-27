@@ -1,9 +1,9 @@
-// @effect-diagnostics globalTimers:off -- Accessibility timeouts run outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Accessibility timeouts run outside Effect fibers.
 
 import {
   SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
   type SnapShotAccessibility,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import type * as Electron from "electron";
 
 import {
@@ -12,6 +12,7 @@ import {
   compactAccessibilityTree,
   findAccessibleWindow,
   isWaylandSession,
+  MAX_ACCESSIBILITY_TREE_DEPTH,
 } from "./snapShot.ts";
 
 const ACCESSIBILITY_TIMEOUT_MS = 3_000;
@@ -20,7 +21,7 @@ export type AccessibleWindowIdentity = {
   readonly title: string;
   readonly bounds: Electron.Rectangle;
   readonly clientBounds?: Electron.Rectangle;
-  readonly owner: { readonly processId: number };
+  readonly owner: { readonly processId: number; readonly bundleId?: string };
   readonly accessibilityBoundsReliable?: boolean;
 };
 
@@ -57,25 +58,27 @@ function accessibilityReadSnapshot(
         descendantLocationsReliable: progress.richLocationsReliable,
       })
     : undefined;
-  const accessibleText =
-    progress.accessibleText ??
-    (richTree
-      ? accessibleWindowText(richTree.root, SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS)
-      : undefined);
+  const richText = richTree
+    ? accessibleWindowText(richTree.root, SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS)
+    : undefined;
+  const accessibleText = progress.accessibleText ?? richText;
+  const richTruncated = progress.richTruncated || richTree?.truncated === true;
   const accessibility: SnapShotAccessibility | undefined =
-    progress.richComplete && richTree
+    progress.richComplete &&
+    richTree &&
+    (!richTruncated || !progress.accessibleText || progress.accessibleText === richText)
       ? {
           format: "element-tree",
           coordinateSpace: "captured-image",
           imageSize,
-          truncated: progress.richTruncated || richTree.truncated,
+          truncated: richTruncated,
           root: richTree.root,
         }
-      : progress.flatComplete && accessibleText
+      : progress.flatComplete && progress.accessibleText
         ? {
             format: "flat-text",
-            text: accessibleText,
-            truncated: accessibleText.length >= SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
+            text: progress.accessibleText,
+            truncated: progress.accessibleText.length >= SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
           }
         : richTree
           ? {
@@ -95,6 +98,23 @@ function accessibilityReadSnapshot(
   ) as CapturedWindowAccessibilityContext;
 }
 
+type AccessibilityElement = Awaited<ReturnType<InstanceType<AccessibilityApp>["children"]>>[number];
+
+async function windowsForPid(
+  App: AccessibilityApp,
+  processId: number,
+): Promise<readonly AccessibilityElement[]> {
+  return await App.byPid(processId, { timeout: 0 })
+    .then((app) => app.children())
+    .catch(() => []);
+}
+
+/** Flatpak apps reach AT-SPI through xdg-dbus-proxy, so the compositor PID misses. */
+async function windowsFromAppList(App: AccessibilityApp): Promise<readonly AccessibilityElement[]> {
+  const apps = await App.list().catch(() => []);
+  return (await Promise.all(apps.map((app) => app.children().catch(() => [])))).flat();
+}
+
 async function readCapturedWindowAccessibility(
   App: AccessibilityApp,
   request: SnapShotAccessibilityRequest,
@@ -103,17 +123,26 @@ async function readCapturedWindowAccessibility(
 ): Promise<CapturedWindowAccessibilityContext | undefined> {
   const { active, platform, sourceTitle, imageSize } = request;
   const foreground = platform === "win32" ? await App.foreground({ timeout: 0 }) : undefined;
-  const windows =
+  const pidWindows =
     foreground !== undefined
       ? foreground.pid === active.owner.processId
-        ? [foreground.asElement()]
+        ? await foreground.children().catch(() => [])
         : []
-      : await (await App.byPid(active.owner.processId, { timeout: 0 })).children();
+      : await windowsForPid(App, active.owner.processId);
   const matchMode = isWaylandSession(platform, process.env) ? "wayland" : "screen-bounds";
+  const captured = {
+    title: active.title,
+    sourceTitle,
+    bounds: active.bounds,
+    clientBounds: active.clientBounds,
+    platform,
+    bundleId: pidWindows.length > 0 ? active.owner.bundleId : undefined,
+  };
   const window = findAccessibleWindow(
-    windows,
-    { title: active.title, sourceTitle, bounds: active.bounds, clientBounds: active.clientBounds },
+    pidWindows.length > 0 || foreground !== undefined ? pidWindows : await windowsFromAppList(App),
+    captured,
     matchMode,
+    { allowUntitledUniqueBounds: foreground === undefined && pidWindows.length > 0 },
   );
   if (!window) {
     onStarted();
@@ -135,7 +164,7 @@ async function readCapturedWindowAccessibility(
         Math.abs(accessibleBounds.x - matchingBounds.x) <= 2 &&
         Math.abs(accessibleBounds.y - matchingBounds.y) <= 2));
   const flatRead = window
-    .tree()
+    .tree(MAX_ACCESSIBILITY_TREE_DEPTH)
     .then((tree) => {
       progress.accessibleText =
         accessibleWindowText(tree, SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS) || undefined;
@@ -144,8 +173,7 @@ async function readCapturedWindowAccessibility(
     .catch(() => {
       progress.flatComplete = true;
     });
-  // A decorated screenshot contains more than the accessibility client area. Keep its
-  // frame origin/scale so element coordinates include the actual decoration offset.
+  // Preserve the screenshot frame origin and scale so accessibility coordinates include decorations.
   const sourceBounds =
     matchMode === "wayland" && active.clientBounds
       ? active.bounds

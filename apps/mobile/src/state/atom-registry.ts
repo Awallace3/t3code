@@ -1,4 +1,4 @@
-import { AtomRegistry } from "effect/unstable/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   disposeOnFoundationReplace,

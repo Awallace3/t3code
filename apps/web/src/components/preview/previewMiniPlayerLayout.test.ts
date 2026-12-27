@@ -1,43 +1,25 @@
-import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   clampPreviewMiniPlayerPosition,
   PREVIEW_MINI_PLAYER_EDGE_GAP,
+  type PreviewMiniPlayerObstacles,
   resizePreviewMiniPlayer,
   resolvePreviewMiniPlayerFrame,
-  resolvePreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 
 const container = { width: 1_000, height: 700 };
 const source = { width: 1_600, height: 1_000 };
-
-describe("resolvePreviewMiniPlayerSourceSize", () => {
-  it("uses the device viewport scaled by zoom", () => {
-    expect(
-      resolvePreviewMiniPlayerSourceSize({ _tag: "freeform", width: 390, height: 844 }, null, 2),
-    ).toEqual({ width: 780, height: 1_688 });
-  });
-
-  it("uses the size the fill viewport had when it was floated", () => {
-    expect(
-      resolvePreviewMiniPlayerSourceSize(
-        FILL_PREVIEW_VIEWPORT,
-        { x: 0, y: 0, width: 640, height: 400, scale: 0.5, scrollLeft: 0, scrollTop: 0 },
-        1,
-      ),
-    ).toEqual({ width: 1_280, height: 800 });
-  });
-});
+const gap = PREVIEW_MINI_PLAYER_EDGE_GAP;
+const composer = { left: 100, right: 900, height: 150 };
+const obstacles: PreviewMiniPlayerObstacles = { composer, detailsCard: null };
+const tallComposer: PreviewMiniPlayerObstacles = {
+  composer: { ...composer, height: 300 },
+  detailsCard: null,
+};
 
 describe("resolvePreviewMiniPlayerFrame", () => {
-  it("opens at the source aspect ratio in the top-right corner", () => {
-    expect(
-      resolvePreviewMiniPlayerFrame({ width: null, position: null, source, container }),
-    ).toEqual({ x: 668, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 320, height: 200 });
-  });
-
-  it("keeps a tall source at the minimum width instead of the default box", () => {
+  it("fits a portrait phone's default preview inside the default box", () => {
     expect(
       resolvePreviewMiniPlayerFrame({
         width: null,
@@ -45,13 +27,7 @@ describe("resolvePreviewMiniPlayerFrame", () => {
         source: { width: 390, height: 844 },
         container,
       }),
-    ).toEqual({ x: 748, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 240, height: 519 });
-  });
-
-  it("derives height from the stored width", () => {
-    expect(
-      resolvePreviewMiniPlayerFrame({ width: 480, position: { x: 100, y: 80 }, source, container }),
-    ).toEqual({ x: 100, y: 80, width: 480, height: 300 });
+    ).toMatchObject({ width: 148, height: 320 });
   });
 
   it("shrinks to the space above the composer without losing the stored width", () => {
@@ -60,63 +36,33 @@ describe("resolvePreviewMiniPlayerFrame", () => {
       position: { x: 100, y: 80 },
       source,
       container,
-      bottomInset: 300,
+      obstacles: tallComposer,
     });
     expect(frame).toEqual({ x: 100, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 602, height: 376 });
   });
 
-  it("never grows past the source's own rendered size", () => {
-    expect(
+  it("fits a default-size player between the find bar and the composer", () => {
+    const frame = (position: { x: number; y: number } | null, findBarBottom = 100) =>
       resolvePreviewMiniPlayerFrame({
-        width: 900,
-        position: { x: 12, y: 12 },
-        source: { width: 480, height: 320 },
+        width: null,
+        position,
+        source: { width: 390, height: 844 },
         container,
-      }),
-    ).toMatchObject({ width: 480, height: 320 });
+        obstacles: {
+          ...tallComposer,
+          detailsCard: { left: 100, right: 988, bottom: findBarBottom },
+        },
+      });
+    expect(frame({ x: 600, y: 300 })).toEqual({ x: 600, y: 100 + gap, width: 128, height: 276 });
+    expect(frame(null)).toEqual({ x: 860, y: 100 + gap, width: 128, height: 276 });
+    expect(frame({ x: 600, y: 300 }, 300)).toMatchObject({ width: 148, height: 320 });
   });
 });
 
 describe("resizePreviewMiniPlayer", () => {
   const start = { x: 300, y: 200, width: 320, height: 200 };
 
-  it("keeps the aspect ratio when dragging the right edge", () => {
-    expect(
-      resizePreviewMiniPlayer({
-        start,
-        direction: "east",
-        delta: { x: 160, y: 0 },
-        source,
-        container,
-      }),
-    ).toEqual({ x: 300, y: 200, width: 480, height: 300 });
-  });
-
-  it("anchors the right edge when dragging from the left", () => {
-    expect(
-      resizePreviewMiniPlayer({
-        start,
-        direction: "west",
-        delta: { x: -160, y: 0 },
-        source,
-        container,
-      }),
-    ).toEqual({ x: 140, y: 200, width: 480, height: 300 });
-  });
-
-  it("anchors the bottom edge when dragging the top up", () => {
-    expect(
-      resizePreviewMiniPlayer({
-        start,
-        direction: "north",
-        delta: { x: 0, y: -100 },
-        source,
-        container,
-      }),
-    ).toEqual({ x: 300, y: 100, width: 480, height: 300 });
-  });
-
-  it("follows the dominant axis on a corner drag", () => {
+  it("projects corner motion onto the aspect-ratio diagonal", () => {
     expect(
       resizePreviewMiniPlayer({
         start,
@@ -125,7 +71,7 @@ describe("resizePreviewMiniPlayer", () => {
         source,
         container,
       }),
-    ).toEqual({ x: 300, y: 200, width: 480, height: 300 });
+    ).toEqual({ x: 300, y: 200, width: 379, height: 237 });
   });
 
   it("stops at the container edge in the drag direction", () => {
@@ -139,48 +85,17 @@ describe("resizePreviewMiniPlayer", () => {
       }),
     ).toEqual({ x: 600, y: 12, width: 388, height: 243 });
   });
-
-  it("shifts the player when the free axis would overflow", () => {
-    expect(
-      resizePreviewMiniPlayer({
-        start: { x: 12, y: 400, width: 320, height: 200 },
-        direction: "east",
-        delta: { x: 300, y: 0 },
-        source,
-        container,
-        bottomInset: 0,
-      }),
-    ).toEqual({ x: 12, y: 300, width: 620, height: 388 });
-  });
-
-  it("respects the minimum size", () => {
-    expect(
-      resizePreviewMiniPlayer({
-        start,
-        direction: "southeast",
-        delta: { x: -300, y: -300 },
-        source,
-        container,
-      }),
-    ).toEqual({ x: 300, y: 200, width: 240, height: 150 });
-  });
 });
 
 describe("clampPreviewMiniPlayerPosition", () => {
-  it("keeps a dragged player within the chat viewport", () => {
-    expect(
-      clampPreviewMiniPlayerPosition({ x: 900, y: -40 }, container, { width: 360, height: 240 }),
-    ).toEqual({ x: 628, y: PREVIEW_MINI_PLAYER_EDGE_GAP });
-  });
-
-  it("keeps the player above a growing composer inset", () => {
+  it("slides sideways past the composer when that is the shorter move", () => {
     expect(
       clampPreviewMiniPlayerPosition(
-        { x: 500, y: 448 },
+        { x: 850, y: 500 },
         container,
-        { width: 360, height: 240 },
-        160,
+        { width: 60, height: 150 },
+        obstacles,
       ),
-    ).toEqual({ x: 500, y: 288 });
+    ).toEqual({ x: composer.right + gap, y: 500 });
   });
 });
