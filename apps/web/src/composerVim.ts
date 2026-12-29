@@ -86,7 +86,7 @@ const MAX_COUNT = 9999;
 const EMPTY_REGISTER: VimRegister = { text: "", kind: "char" };
 
 /** The composer is a text box first: vim mode opens where typing works. */
-export const INITIAL_VIM_STATE: VimState = {
+const INITIAL_VIM_STATE: VimState = {
   mode: "insert",
   anchor: 0,
   pending: [],
