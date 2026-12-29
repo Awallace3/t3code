@@ -1817,6 +1817,8 @@
   "cc219dda86f357ab": "Reprend les fils interrompus après une mise à jour ou un redémarrage.",
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",
   "6422aaf10e826a7a": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent. Fermer le capot d’un portable le met quand même en veille.",
+  "2ba2b9cf959dafb5": "Sessions workmux sous forme de fils",
+  "6043d6916e39d4d8": "Afficher les sessions Claude et Pi des volets workmux sous forme de fils. Vous pouvez les lire et y répondre ici pendant qu’elles continuent dans le terminal. Pour Pi, une extension est installée.",
   "b35682794f0edef1": "Connexions",
   "e629567149ce1724": "Compte T3",
   "d29aa6295b2ed960": "se connecter",

@@ -1091,7 +1091,8 @@ function MaintenanceSections(props: {
     key:
       | "enableProviderUpdateChecks"
       | "continueThreadsAfterServerUpdate"
-      | "keepAwakeWhileAgentsWork",
+      | "keepAwakeWhileAgentsWork"
+      | "workmuxThreads",
     title: string,
     description: string,
   ) => ReactNode;
@@ -1148,6 +1149,15 @@ function MaintenanceSections(props: {
           m(
             msg(
               "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
+            ),
+          ),
+        )}
+        {props.toggle(
+          "workmuxThreads",
+          m(msg("Workmux sessions as threads")),
+          m(
+            msg(
+              "Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.",
             ),
           ),
         )}

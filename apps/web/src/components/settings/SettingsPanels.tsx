@@ -639,6 +639,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
       : []),
+    ...(settings.workmuxThreads !== DEFAULT_UNIFIED_SETTINGS.workmuxThreads
+      ? [gt`Workmux sessions as threads`]
+      : []),
     ...(settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode
       ? [gt`New thread mode`]
       : []),
@@ -776,6 +779,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
+      workmuxThreads: DEFAULT_UNIFIED_SETTINGS.workmuxThreads,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
       automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
       providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
@@ -2791,6 +2795,32 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ keepAwakeWhileAgentsWork: Boolean(checked) })
               }
               aria-label={gt`Keep awake while agents work`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["workmuxThreads"]}
+          {...setting("workmux-threads")}
+          description={gt`Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.`}
+          resetAction={
+            settings.workmuxThreads !== DEFAULT_UNIFIED_SETTINGS.workmuxThreads ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Workmux sessions as threads to default`}
+                onClick={() =>
+                  updateSettings({
+                    workmuxThreads: DEFAULT_UNIFIED_SETTINGS.workmuxThreads,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["workmuxThreads"]}
+              checked={settings.workmuxThreads}
+              onCheckedChange={(checked) => updateSettings({ workmuxThreads: Boolean(checked) })}
+              aria-label={gt`Workmux sessions as threads`}
             />
           }
         />

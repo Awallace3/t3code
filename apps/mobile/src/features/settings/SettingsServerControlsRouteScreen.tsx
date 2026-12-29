@@ -903,6 +903,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
                     />
                   </View>
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="terminal"
+                      label={gt`Workmux sessions as threads`}
+                      subtitle={managedSubtitle(
+                        "workmuxThreads",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.`,
+                      )}
+                      value={uniform("workmuxThreads")}
+                      disabled={disabledFor("workmuxThreads")}
+                      onValueChange={(value) => write({ workmuxThreads: value })}
+                    />
+                  </View>
                 </SettingsSection>
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />

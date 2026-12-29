@@ -1,5 +1,8 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as WorkmuxBridge from "../workmux/WorkmuxBridge.ts";
+import * as WorkmuxPanes from "../workmux/WorkmuxPanes.ts";
+import * as WorkmuxPiPanes from "../workmux/WorkmuxPiPanes.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -463,6 +466,19 @@ export const layerProduction = Layer.mergeAll(
   ),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
+  WorkmuxBridge.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        // Memoized by reference: the bridge and the sessions it follows share one instance.
+        WorkmuxPanes.layer,
+        WorkmuxPiPanes.layer.pipe(Layer.provide(WorkmuxPanes.layer)),
+        layerAgentSessionScannerProvided,
+        layerAgentSessionImporterProvided,
+        layerThreadManagementProvided,
+        layerProjectService,
+      ),
+    ),
+  ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),

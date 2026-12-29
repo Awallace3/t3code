@@ -84,6 +84,7 @@ import {
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { PiSessionHost } from "./pane.ts";
 import {
   findReportedPiModel,
   makePiRpcConnection,
@@ -444,6 +445,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const sessionHost = yield* PiSessionHost;
   const { continuationRequests } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
@@ -521,6 +523,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
+          const running =
+            sessionPath === undefined
+              ? undefined
+              : yield* sessionHost.attach({
+                  sessionFile: sessionPath,
+                  environment: options.environment,
+                });
+          if (running !== undefined) return { connection: running, scope: connectionScope };
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
@@ -575,12 +585,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             );
           }
           return {
-            connection: {
-              ...connection,
-              terminate: Effect.sync(stopper.beginTeardown).pipe(
-                Effect.andThen(connection.terminate),
-              ),
-            },
+            connection: yield* sessionHost.started({
+              environment: options.environment,
+              connection: {
+                ...connection,
+                terminate: Effect.sync(stopper.beginTeardown).pipe(
+                  Effect.andThen(connection.terminate),
+                ),
+              },
+            }),
             scope: connectionScope,
           };
         }).pipe(

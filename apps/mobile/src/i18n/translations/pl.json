@@ -1817,6 +1817,8 @@
   "cc219dda86f357ab": "Wznawiaj przerwane wątki po aktualizacji lub ponownym uruchomieniu.",
   "ed2b58aa84b4ca1c": "Nie usypiaj, gdy pracują agenci",
   "6422aaf10e826a7a": "Powstrzymuj komputer przed usypianiem, gdy pracują agenci. Zamknięcie pokrywy laptopa nadal go usypia.",
+  "2ba2b9cf959dafb5": "Sesje workmux jako wątki",
+  "6043d6916e39d4d8": "Pokazuj sesje Claude i Pi z paneli workmux jako wątki. Możesz je tu czytać i na nie odpowiadać, gdy nadal działają w terminalu. W Pi zostanie zainstalowane rozszerzenie.",
   "b35682794f0edef1": "Połączenia",
   "e629567149ce1724": "Konto T3",
   "d29aa6295b2ed960": "zaloguj się",

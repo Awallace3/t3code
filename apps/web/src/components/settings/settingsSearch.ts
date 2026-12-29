@@ -1098,6 +1098,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("caffeinate sleep prevent stay awake power laptop lid inhibit")],
   },
   {
+    id: "workmux-threads",
+    title: msg("Workmux sessions as threads"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("tmux terminal pane claude code pi session bridge sync import")],
+  },
+  {
     id: "background-activity",
     title: msg("Background activity"),
     to: "/settings/maintenance",
@@ -1913,7 +1920,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   background: {
     title: msg("Background activity"),
-    rows: ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
+    rows: [
+      "background-activity",
+      "keep-awake-while-agents-work",
+      "workmux-threads",
+      "git-fetch-interval",
+    ],
   },
   "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
   browser: {

@@ -12,6 +12,10 @@ import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as WorkmuxClaudeQuery from "../workmux/WorkmuxClaudeQuery.ts";
+import * as WorkmuxPanes from "../workmux/WorkmuxPanes.ts";
+import * as WorkmuxPiConnection from "../workmux/WorkmuxPiConnection.ts";
+import * as WorkmuxPiPanes from "../workmux/WorkmuxPiPanes.ts";
 
 export type ProviderOrchestrationAdapterInfrastructure =
   | ClaudeAdapterSupport.ClaudeAgentSdkQueryRunner
@@ -60,7 +64,14 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
 
 /** Reuse the continuation worker's exact layer reference so memoization shares one queue. */
 export const layer = Layer.mergeAll(
-  ClaudeAdapterSupport.layerQueryRunner,
+  WorkmuxClaudeQuery.layer.pipe(
+    Layer.provide(ClaudeAdapterSupport.layerQueryRunner),
+    Layer.provide(WorkmuxPanes.layer),
+  ),
+  WorkmuxPiConnection.layer.pipe(
+    Layer.provide(WorkmuxPiPanes.layer),
+    Layer.provide(WorkmuxPanes.layer),
+  ),
   CodexAdapterSupport.layerAppServerClientFactory,
   Layer.unwrap(
     Effect.gen(function* () {

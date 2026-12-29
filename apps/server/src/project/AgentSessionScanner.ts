@@ -50,7 +50,7 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
+import { piHome, resolvePiAgentDir, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
@@ -341,10 +341,25 @@ export class AgentSessionScanner extends Context.Service<
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+    /** The config directories of an agent's enabled instances, each once. */
+    readonly configDirs: (source: "claudeAgent" | "pi") => Effect.Effect<
+      ReadonlyArray<{
+        readonly configDir: string;
+        readonly providerInstanceId: ProviderInstanceId;
+      }>,
+      AgentSessionScanError
+    >;
   }
 >()("t3/project/AgentSessionScanner") {}
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+
+interface AgentHome {
+  /** Where the agent keeps its sessions. */
+  readonly homePath: string;
+  readonly configDir: string;
+  readonly providerInstanceId: ProviderInstanceId;
+}
 
 interface RawCandidate {
   readonly cwd: string;
@@ -587,7 +602,10 @@ const CLAUDE_DESKTOP_SCRATCH_REMINDER =
   /^<system-reminder>\s*The user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it:[\s\S]*?<\/system-reminder>(?:\r?\n)?/;
 
 /** What a Claude user turn shows the user typed, and the part of it that may name the thread. */
-function claudeUserText(text: string): { readonly text: string; readonly titleText: string } {
+export function claudeUserText(text: string): {
+  readonly text: string;
+  readonly titleText: string;
+} {
   const reminder = CLAUDE_DESKTOP_SCRATCH_REMINDER.exec(text);
   if (reminder !== null) {
     const request = text.slice(reminder[0].length);
@@ -2309,10 +2327,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
-    const bySource = new Map<
-      AgentSessionSource,
-      Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
-    >();
+    const bySource = new Map<AgentSessionSource, Array<AgentHome>>();
     for (const source of ["claudeAgent", "codex", "pi"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
@@ -2340,7 +2355,7 @@ export const make = Effect.gen(function* () {
         const rightDefault = right.instanceId === source ? 0 : 1;
         return leftDefault - rightDefault;
       });
-      const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
+      const homes: Array<AgentHome> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
@@ -2351,15 +2366,17 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
+        let configDir: string | undefined;
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-          homePath = yield* resolvePiSessionsDir(
-            environment,
-            piHome(environment, homeDir, platform),
-          ).pipe(
+          const home = piHome(environment, homeDir, platform);
+          configDir = yield* resolvePiAgentDir(environment, home).pipe(
+            Effect.provideService(Path.Path, path),
+          );
+          homePath = yield* resolvePiSessionsDir(environment, home).pipe(
             Effect.provideService(Path.Path, path),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           );
@@ -2389,7 +2406,7 @@ export const make = Effect.gen(function* () {
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+        homes.push({ homePath, configDir: configDir ?? homePath, providerInstanceId: instanceId });
       }
 
       bySource.set(source, homes);
@@ -2967,7 +2984,10 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  const configDirs: AgentSessionScanner["Service"]["configDirs"] = (source) =>
+    resolveHomes().pipe(Effect.map((homes) => homes.get(source) ?? []));
+
+  return AgentSessionScanner.of({ scan, recentThreads, configDirs });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(
