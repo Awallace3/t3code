@@ -1023,6 +1023,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("composer rich text tiptap bold italic markdown styled wysiwyg")],
   },
   {
+    id: "composer-vim-mode",
+    title: msg("Vim mode"),
+    to: "/settings/chat",
+    searchTerms: [msg("vim vi modal normal visual insert motions hjkl composer prompt")],
+  },
+  {
     id: "send-shortcut",
     title: msg("Send shortcut"),
     to: "/settings/chat",
@@ -1863,6 +1869,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Composer"),
     rows: [
       "composer-rich-text",
+      "composer-vim-mode",
       "send-shortcut",
       "resize-image-attachments",
       "skills-in-slash-menu",

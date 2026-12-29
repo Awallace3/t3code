@@ -242,6 +242,9 @@ import {
   type ComposerPromptEditorHandle,
   ComposerPromptEditorTiptap as ComposerPromptEditor,
 } from "../ComposerPromptEditorTiptap";
+import { isComposerVimModal } from "../composerVimEditor";
+import { ComposerVimModeIndicator } from "./ComposerVimModeIndicator";
+import { createVimState, enterVimInsertMode, type VimState } from "~/composerVim";
 import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
@@ -1484,6 +1487,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs.length === 0;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
+  const [storedVimState, setVimState] = useState<VimState>(createVimState);
+  const vimState = settings.composerVimModeEnabled ? storedVimState : null;
+  // Vim offsets index the Markdown source, which the rich text composer hides.
+  const composerRichTextEnabled =
+    settings.composerRichTextEnabled && !settings.composerVimModeEnabled;
   const footerStopRef = useRef<ComposerStopHandle>(null);
   const collapsedStopRef = useRef<ComposerStopHandle>(null);
   const pasteAsTextShortcutUntilRef = useRef(0);
@@ -2652,9 +2660,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const snapshot = readComposerSnapshot();
     return {
       snapshot,
-      trigger: isLiteralPendingAnswer
-        ? null
-        : resolveComposerTrigger(snapshot.value, snapshot.expandedCursor),
+      trigger:
+        isLiteralPendingAnswer || isComposerVimModal(vimState)
+          ? null
+          : resolveComposerTrigger(snapshot.value, snapshot.expandedCursor),
     };
   };
 
@@ -3209,6 +3218,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    setVimState(enterVimInsertMode);
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -3388,7 +3398,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       keybindings,
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
-      composerRichTextEnabled: settings.composerRichTextEnabled,
+      composerRichTextEnabled,
       routeKind,
       phase,
       canSteer,
@@ -3734,7 +3744,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : position;
     const continuesOnNewLine =
       cursor === prompt.length &&
-      settings.composerRichTextEnabled &&
+      composerRichTextEnabled &&
       !isLiteralPendingAnswer &&
       !/^\r?\n/.test(text) &&
       endsWithDividerOrClosedCodeBlock(prompt);
@@ -5436,7 +5446,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : undefined
                     }
                     editorRef={composerEditorRef}
-                    richTextEnabled={settings.composerRichTextEnabled}
+                    richTextEnabled={composerRichTextEnabled}
+                    vimState={vimState}
+                    onVimStateChange={setVimState}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
@@ -5571,6 +5583,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {vimState ? <ComposerVimModeIndicator state={vimState} /> : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

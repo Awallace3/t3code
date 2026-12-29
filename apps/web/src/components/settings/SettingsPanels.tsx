@@ -596,6 +596,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt`Rich text composer`]
       : []),
+    ...(settings.composerVimModeEnabled !== DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled
+      ? [gt`Vim mode`]
+      : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
     ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
       ? [gt`Resize image attachments`]
@@ -747,6 +750,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+      composerVimModeEnabled: DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
@@ -1375,6 +1379,31 @@ export function ChatSettingsPanel() {
                 updateSettings({ composerRichTextEnabled: Boolean(checked) })
               }
               aria-label={gt`Rich text composer`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("composer-vim-mode")}
+          description={gt`Edit prompts with vim motions. Shows Markdown as plain text while on.`}
+          resetAction={
+            settings.composerVimModeEnabled !== DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset vim mode to default`}
+                onClick={() =>
+                  updateSettings({
+                    composerVimModeEnabled: DEFAULT_UNIFIED_SETTINGS.composerVimModeEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.composerVimModeEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerVimModeEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Vim mode`}
             />
           }
         />

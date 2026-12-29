@@ -16,6 +16,47 @@ The composer renders Markdown live as you type and reveals raw markers when your
 - In lists/quotes, `Shift+Enter` continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents.
 - In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block.
 
+## Vim mode
+
+Turn on **Settings → Chat → Vim mode** on web and desktop to edit the
+prompt with vim motions. Vim edits Markdown as plain text, so rich text formatting is off
+while it is on. The composer footer shows the current mode: `INSERT`, `NORMAL`,
+`VISUAL`, `V-LINE`, or `V-BLOCK`, along with a command you are part-way through typing
+such as `2d`. The composer opens in insert mode, and sending a message returns to insert
+mode so your next prompt is typed, not commanded.
+
+`Esc` or `Ctrl+[` leaves insert mode. `Enter` still sends the message from every mode, and
+`Tab` and the `Cmd`/`Ctrl` shortcuts keep working, so nothing you rely on is captured. In
+normal and visual mode a key with no vim meaning is ignored instead of typed.
+
+What is supported:
+
+- **Enter insert mode:** `i`, `I`, `a`, `A`, `o`, `O`
+- **Motions:** `h j k l`, `0 ^ $ _`, `w W b B e E`, `gg G`, `{ }`, `%`, `f F t T` with `;`
+  and `,`, all with counts
+- **Operators:** `d`, `c`, `y` with any motion, with `dd`/`cc`/`yy`, and with the text
+  objects `iw aw iW aW`, `i" a"`, `i' a'`, ``i` a` ``, `i( a(`, `i[ a[`, `i{ a{`
+- **Single-key edits:** `x X s S D C Y`, `r{char}`, `~`, `J`, `gJ`, `p`, `P`
+- **Selections:** `v`, `V`, `Ctrl+V`, `o` to swap ends, then `d x y c s D X Y C S`. In
+  visual block, `I` and `A` insert the same text on every selected line.
+- **Undo, redo, repeat:** `u`, `Ctrl+R`, and `.` to repeat the last change
+
+Worth knowing:
+
+- File mentions, skills, citations, and terminal context are single units. A motion never
+  lands inside one, and an edit that touches part of one takes the whole chip.
+- Visual block highlights the exact column rectangle, one line at a time. A line too
+  short to reach the block's first column is skipped rather than padded, and it is left
+  unhighlighted so you can see that before you edit.
+- Registers are the unnamed one only. There is no `:` command line, no search with `/`,
+  no marks, and no macros.
+- On Windows and Linux, `Ctrl+V` and `Ctrl+R` belong to vim while you are in normal mode,
+  so use the composer's paste shortcut and the browser menu for those instead.
+- A vim browser extension such as Vimium claims keys before any page sees them, so
+  `Esc` and `Ctrl+[` will appear to do nothing here until you exclude the T3 Code origin
+  from it. `Ctrl+[` can also collide with whatever you have bound to previous thread;
+  `Esc` is the reliable way out of insert mode.
+
 ## Attach files
 
 Attach up to **100 files** per message:

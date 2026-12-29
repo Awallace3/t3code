@@ -186,6 +186,13 @@ import {
 } from "./chat/assistantCitationCommentDismissal";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import {
+  composerVimDecorations,
+  type ComposerVimSession,
+  handleComposerVimKey,
+  isComposerVimModal,
+} from "./composerVimEditor";
+import { isVimVisualMode, type VimState } from "~/composerVim";
+import {
   importPastedComposerText,
   type PastedComposerClipboard,
   readPastedPlainText,
@@ -227,6 +234,12 @@ export interface ComposerPromptEditorProps {
   cursor: number;
   richTextEnabled?: boolean;
   literalText?: boolean;
+  /**
+   * Vim mode state, or null when vim mode is off. Vim edits Markdown source, so callers turn
+   * `richTextEnabled` off with it.
+   */
+  vimState?: VimState | null;
+  onVimStateChange?: (state: VimState) => void;
   contextRecords: ComposerDraftContextRecords;
   buildContextClipboardFragment?:
     | ((contextIds: ReadonlyArray<string>) => string | null)
@@ -1408,6 +1421,8 @@ function ComposerPromptEditorTiptapInner(
     cursor,
     richTextEnabled,
     literalText = false,
+    vimState = null,
+    onVimStateChange,
     contextRecords,
     buildContextClipboardFragment,
     importContextFragment,
@@ -1442,11 +1457,13 @@ function ComposerPromptEditorTiptapInner(
     literalText ? position : expandCollapsedComposerCursor(text, position);
 
   const latestValueRef = useRef(value);
+  const vimSessionRef = useRef<ComposerVimSession>({ state: vimState, applied: null });
   // The editor config is built once, so its handlers reach the current callbacks through here.
   const lastKeydownRef = useRef({ code: "", shiftKey: false });
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
+    onVimStateChange,
     onCommandKeyDown,
     onPageScrollKeyDown,
     onPageScrollRelease,
@@ -1569,6 +1586,7 @@ function ComposerPromptEditorTiptapInner(
     };
     const suppressTrigger =
       literalText ||
+      isComposerVimModal(vimSessionRef.current.state) ||
       isInCode(updated.view) ||
       [updated.state.selection.$from.nodeBefore, updated.state.selection.$from.nodeAfter].some(
         (node) => node?.isInline && node.isAtom && !node.isText && node.type.name !== "hardBreak",
@@ -1589,8 +1607,11 @@ function ComposerPromptEditorTiptapInner(
     // stacked above it, sit on whole pixels where icons and text render crisp and aligned.
     class: cn(
       "composer-tiptap -m-1 block max-h-52 min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
+      isComposerVimModal(vimState) && "caret-transparent",
+      vimState && isVimVisualMode(vimState.mode) && "selection:bg-transparent",
       className,
     ),
+    ...(vimState ? { "data-vim-mode": vimState.mode } : {}),
     "data-testid": "composer-editor",
     "data-composer-rich-text": richText ? "true" : "false",
     role: "textbox",
@@ -1787,6 +1808,7 @@ function ComposerPromptEditorTiptapInner(
       enablePasteRules: false,
       editorProps: {
         attributes: editorAttributes,
+        decorations: (state) => composerVimDecorations(state, vimSessionRef.current),
         handleDOMEvents: {
           // Chromium shares one document undo stack across inputs, so undoing past another field's
           // edits can fire historyUndo/historyRedo on an unfocused composer.
@@ -1807,6 +1829,21 @@ function ComposerPromptEditorTiptapInner(
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,
             };
+            if (
+              handleComposerVimKey(view, event, vimSessionRef.current, {
+                parse: (text) =>
+                  view.state.schema.nodeFromJSON(
+                    buildDocJson(text, skillLabelFor, {
+                      styling: richText,
+                      literalText,
+                      isKnownModel,
+                    }),
+                  ),
+                onStateChange: (next) => readCallbacks().onVimStateChange?.(next),
+              })
+            ) {
+              return true;
+            }
             // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
             if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
               // Some browsers drop isComposing mid-composition; keep that Escape from app commands.
@@ -2234,6 +2271,14 @@ function ComposerPromptEditorTiptapInner(
   useEffect(() => {
     if (editor) return installSteadyIdleCaret(editor);
   }, [editor]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redraws the ProseMirror vim caret when the mode changes outside the editor, such as after sending
+  useLayoutEffect(() => {
+    const session = vimSessionRef.current;
+    if (!editor || session.state === vimState) return;
+    session.state = vimState;
+    editor.view.dispatch(editor.state.tr);
+  }, [editor, vimState]);
 
   const resumeEditingFocusRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves native selection focus across temporarily making the editor read-only for dictation
