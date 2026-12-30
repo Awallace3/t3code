@@ -23,6 +23,8 @@ const TMUX_TIMEOUT = "5 seconds";
  */
 const PASTE_CHUNK_LINES = 2;
 const PASTE_CHUNK_CHARS = 200;
+/** Within what tmux takes as one argument, in whatever script the prompt is written. */
+const WHOLE_PASTE_CHARS = 3_500;
 const PASTE_CHUNK_GAP = "40 millis";
 /** An Enter that arrives with the paste becomes part of it. */
 const SUBMIT_DELAY = "300 millis";
@@ -41,6 +43,8 @@ const WorkmuxAgentState = Schema.fromJsonString(
     agent_session_id: Schema.optional(Schema.NullOr(Schema.String)),
     session_name: Schema.optional(Schema.NullOr(Schema.String)),
     window_name: Schema.optional(Schema.NullOr(Schema.String)),
+    pane_pid: Schema.optional(Schema.NullOr(Schema.Number)),
+    status: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 );
 const decodeAgentState = Schema.decodeUnknownOption(WorkmuxAgentState);
@@ -68,7 +72,7 @@ const AdoptedPrompt = Schema.Struct({
 export type AdoptedPrompt = typeof AdoptedPrompt.Type;
 
 const TranscriptCursor = Schema.Struct({ offset: Schema.Number, inTurn: Schema.Boolean });
-/** How far a session's transcript is in T3: a byte offset for Claude, an entry index for Pi. */
+/** How far a session's transcript is in T3: a byte offset, or an entry index for Pi. */
 export type TranscriptCursor = typeof TranscriptCursor.Type;
 
 /** On disk, because a prompt T3 forgets across a restart would run or be sent twice. */
@@ -83,20 +87,24 @@ const decodeSessionStates = Schema.decodeUnknownOption(SessionStates);
 const encodeSessionStates = Schema.encodeSync(SessionStates);
 const NO_STATE: SessionState = { sent: [], adoptions: [] };
 
-/** A tmux pane that workmux knows an agent runs in. */
-export interface WorkmuxAgent {
-  readonly kind: string;
-  readonly label: string;
-  readonly paneId: string;
-  readonly tmuxSocket: string;
-  readonly sessionId: string | undefined;
-}
-
-export interface WorkmuxPane {
+export interface TmuxPane {
   /** The pane's place in tmux, for messages: `session:window (%4)`. */
   readonly label: string;
   readonly paneId: string;
   readonly tmuxSocket: string;
+}
+
+/** A tmux pane that workmux knows an agent runs in. */
+export interface WorkmuxAgent extends TmuxPane {
+  readonly kind: string;
+  readonly sessionId: string | undefined;
+  /** The pane's first process, usually a shell. */
+  readonly panePid: number | undefined;
+  /** What the agent's hooks last reported: `working`, `waiting` or `done`. */
+  readonly status: string | undefined;
+}
+
+export interface WorkmuxPane extends TmuxPane {
   /** The Claude session running in the pane. */
   readonly sessionId: string;
   /** Where Claude started, which resuming its session needs. */
@@ -111,7 +119,7 @@ export class WorkmuxPaneError extends Schema.TaggedError<WorkmuxPaneError>()("Wo
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return `Could not ${this.operation === "send" ? "send the prompt to" : "interrupt Claude in"} tmux pane ${this.pane}.`;
+    return `Could not ${this.operation === "send" ? "send the prompt to" : "interrupt the agent in"} tmux pane ${this.pane}.`;
   }
 }
 
@@ -141,9 +149,18 @@ export class WorkmuxPanes extends Context.Service<
       readonly configDir: string;
       readonly sessionId: string;
     }) => Effect.Effect<string | undefined>;
-    /** Types a prompt into the pane and submits it. */
-    readonly send: (pane: WorkmuxPane, prompt: string) => Effect.Effect<void, WorkmuxPaneError>;
-    readonly interrupt: (pane: WorkmuxPane) => Effect.Effect<void, WorkmuxPaneError>;
+    /**
+     * Types a prompt into the pane and submits it. By default in the small pastes Claude keeps as
+     * plain text.
+     */
+    readonly send: (
+      pane: TmuxPane,
+      prompt: string,
+      options?: { readonly wholePastes?: boolean },
+    ) => Effect.Effect<void, WorkmuxPaneError>;
+    readonly interrupt: (pane: TmuxPane) => Effect.Effect<void, WorkmuxPaneError>;
+    /** Presses one key, by its tmux name. */
+    readonly press: (pane: TmuxPane, key: string) => Effect.Effect<void, WorkmuxPaneError>;
     /** Prompts T3 sent, so the bridge does not take them for ones typed in the terminal. */
     readonly noteSent: (sessionId: string, prompt: string) => Effect.Effect<void>;
     readonly claimSent: (sessionId: string, prompt: string) => Effect.Effect<boolean>;
@@ -187,6 +204,21 @@ function pasteChunks(prompt: string): ReadonlyArray<string> {
       chunk = "";
       newlines = 0;
     }
+  }
+  if (chunk !== "") chunks.push(chunk);
+  return chunks;
+}
+
+/** Splits a prompt only where it must, for agents that trim the spaces around each paste. */
+function wholePasteChunks(prompt: string): ReadonlyArray<string> {
+  const chunks: Array<string> = [];
+  let chunk = "";
+  for (const { segment } of new Intl.Segmenter().segment(prompt)) {
+    if (chunk.length >= WHOLE_PASTE_CHARS && !/\s$/.test(chunk) && /^\S/.test(segment)) {
+      chunks.push(chunk);
+      chunk = "";
+    }
+    chunk += segment;
   }
   if (chunk !== "") chunks.push(chunk);
   return chunks;
@@ -270,7 +302,8 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const agents = readJsonFiles(agentsDir).pipe(
+  // The panes of each kind of agent are listed right after each other.
+  const agents = yield* readJsonFiles(agentsDir).pipe(
     Effect.map((files) =>
       files.flatMap((contents): ReadonlyArray<WorkmuxAgent> => {
         const agent = Option.getOrUndefined(decodeAgentState(contents));
@@ -283,10 +316,13 @@ const make = Effect.gen(function* () {
             paneId,
             tmuxSocket: instance,
             sessionId: agent.agent_session_id ?? undefined,
+            panePid: agent.pane_pid ?? undefined,
+            status: agent.status ?? undefined,
           },
         ];
       }),
     ),
+    Effect.cachedWithTTL("1 second"),
   );
 
   const list: WorkmuxPanes["Service"]["list"] = Effect.fnUntraced(function* (configDir) {
@@ -315,7 +351,7 @@ const make = Effect.gen(function* () {
   });
 
   const tmux = Effect.fnUntraced(function* (
-    pane: WorkmuxPane,
+    pane: TmuxPane,
     operation: WorkmuxPaneError["operation"],
     args: ReadonlyArray<string>,
   ) {
@@ -327,10 +363,12 @@ const make = Effect.gen(function* () {
   });
 
   const send: WorkmuxPanes["Service"]["send"] = Effect.fn("WorkmuxPanes.send")(
-    function* (pane, prompt) {
+    function* (pane, prompt, options) {
       // A lone Escape byte or a bracketed-paste end inside the prompt would act as keys.
       const printable = prompt.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
-      for (const chunk of pasteChunks(printable)) {
+      for (const chunk of options?.wholePastes === true
+        ? wholePasteChunks(printable)
+        : pasteChunks(printable)) {
         yield* tmux(pane, "send", [
           "set-buffer",
           "-b",
@@ -377,6 +415,9 @@ const make = Effect.gen(function* () {
     send,
     interrupt: Effect.fn("WorkmuxPanes.interrupt")(function* (pane) {
       yield* tmux(pane, "interrupt", ["send-keys", "-t", pane.paneId, "Escape"]);
+    }),
+    press: Effect.fn("WorkmuxPanes.press")(function* (pane, key) {
+      yield* tmux(pane, "send", ["send-keys", "-t", pane.paneId, key]);
     }),
     noteSent: Effect.fnUntraced(function* (sessionId, prompt) {
       yield* update(sessionId, {

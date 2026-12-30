@@ -2802,7 +2802,7 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["workmuxThreads"]}
           {...setting("workmux-threads")}
-          description={gt`Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.`}
+          description={gt`Show Claude, Pi and Antigravity sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.`}
           resetAction={
             settings.workmuxThreads !== DEFAULT_UNIFIED_SETTINGS.workmuxThreads ? (
               <SettingResetButton

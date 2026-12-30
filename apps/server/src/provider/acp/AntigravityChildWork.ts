@@ -369,7 +369,7 @@ const TranscriptLine = Schema.Struct({
   ),
   truncated_fields: Schema.optional(Schema.Array(Schema.String)),
 });
-type TranscriptStep = typeof TranscriptLine.Type;
+export type TranscriptStep = typeof TranscriptLine.Type;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
 
 const REASONING_TEXT_CAP = 16_000;
@@ -507,7 +507,7 @@ function transcriptStepToolStatus(
   return { status: "completed" };
 }
 
-function transcriptToolCallToAcpState(input: {
+export function transcriptToolCallToAcpState(input: {
   readonly toolCallId: string;
   readonly call: NonNullable<TranscriptStep["tool_calls"]>[number];
   readonly resultStep: TranscriptStep | undefined;

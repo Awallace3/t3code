@@ -10376,7 +10376,7 @@
   "2bcccc63d8bf9734": "Restablecer continuar hilos tras reiniciar al valor predeterminado",
   "648e1a87627b7bf8": "Evita que el equipo entre en reposo mientras los agentes trabajan y deja que lo haga cuando terminen. Cerrar la tapa de un portátil lo pone en reposo igualmente.",
   "6c79046ad1a11f7d": "Restablecer mantener activo mientras los agentes trabajan al valor predeterminado",
-  "6043d6916e39d4d8": "Muestra como hilos las sesiones de Claude y Pi de los paneles de workmux. Puedes leerlas y responderlas aquí mientras siguen ejecutándose en la terminal. Para Pi, se instala una extensión.",
+  "e32f9bdba2701c00": "Muestra como hilos las sesiones de Claude, Pi y Antigravity de los paneles de workmux. Puedes leerlas y responderlas aquí mientras siguen ejecutándose en la terminal. Para Pi, se instala una extensión.",
   "1412724aa9c57a3e": "Restablecer Sesiones de workmux como hilos al valor predeterminado",
   "a468efeb1dea3419": "Inspecciona los procesos, el uso de recursos y los registros de este entorno.",
   "87cd79254ab0a7e9": "Inspecciona los procesos, el uso de recursos y los registros de un entorno cada vez.",

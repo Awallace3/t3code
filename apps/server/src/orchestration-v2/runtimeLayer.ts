@@ -1,5 +1,6 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as WorkmuxAntigravityPanes from "../workmux/WorkmuxAntigravityPanes.ts";
 import * as WorkmuxBridge from "../workmux/WorkmuxBridge.ts";
 import * as WorkmuxPanes from "../workmux/WorkmuxPanes.ts";
 import * as WorkmuxPiPanes from "../workmux/WorkmuxPiPanes.ts";
@@ -472,10 +473,13 @@ export const layerProduction = Layer.mergeAll(
         // Memoized by reference: the bridge and the sessions it follows share one instance.
         WorkmuxPanes.layer,
         WorkmuxPiPanes.layer.pipe(Layer.provide(WorkmuxPanes.layer)),
+        WorkmuxAntigravityPanes.layer.pipe(Layer.provide(WorkmuxPanes.layer)),
         layerAgentSessionScannerProvided,
         layerAgentSessionImporterProvided,
         layerThreadManagementProvided,
         layerProjectService,
+        layerEventSink,
+        IdAllocator.layer,
       ),
     ),
   ),

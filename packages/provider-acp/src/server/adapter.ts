@@ -308,6 +308,8 @@ export interface AcpAdapterRuntimeInput {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
+  /** The session a restarted runtime is asked to resume once it is up. */
+  readonly nextSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
   readonly clientCapabilities: EffectAcpSchema.InitializeRequest["clientCapabilities"];
@@ -510,6 +512,8 @@ export interface AcpAdapterFlavor {
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
+  /** Whether only a new runtime can resume this session, such as one another process has opened. */
+  readonly needsOtherRuntime?: (sessionId: string) => Effect.Effect<boolean>;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
    * so a rewrite can turn the user's text into a native command.
@@ -4299,7 +4303,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runtimeGeneration: number,
           agentRequests: Set<string>,
           mcpContext: AcpMcpContext,
-          resumeSessionId?: string,
+          session: Pick<AcpAdapterRuntimeInput, "resumeSessionId" | "nextSessionId"> = {},
           onTermination: AcpAdapterRuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterRuntimeInput => {
@@ -4315,7 +4319,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
-            ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+            ...session,
             interruptPromptOnCancel: false,
             clientCapabilities: {
               fs: {
@@ -10091,7 +10095,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const spawnAcpRuntime = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
-          resumeSessionId?: string,
+          session: Pick<AcpAdapterRuntimeInput, "resumeSessionId" | "nextSessionId">,
         ) {
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
@@ -10105,7 +10109,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
-              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
+              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, session),
             )
             .pipe(
               Effect.provideService(Scope.Scope, runtimeScope),
@@ -10121,7 +10125,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (resumeSessionId !== undefined) yield* Ref.set(loadingSessionId, resumeSessionId);
           const startup = Effect.gen(function* () {
-            yield* spawnAcpRuntime(threadId, resumeSessionId);
+            yield* spawnAcpRuntime(
+              threadId,
+              resumeSessionId === undefined ? {} : { resumeSessionId },
+            );
             yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
             return yield* runtime.start();
           });
@@ -10130,8 +10137,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
-        const restartAcpRuntime = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          yield* spawnAcpRuntime(threadId);
+        const restartAcpRuntime = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          nextSessionId: string | undefined,
+        ) {
+          yield* spawnAcpRuntime(threadId, nextSessionId === undefined ? {} : { nextSessionId });
           yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
         });
 
@@ -12154,12 +12164,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             delivered.instructions.digest === instructionsDigest;
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
+          const sessionSetup = yield* Ref.get(activeSessionSetup);
+          const isPlainPrompt = isNativeSlashCommand || sessionSetup?.takesPlainPrompts === true;
           const appContextEntries = unsentAcpAppContext(
             turnInput.appContext,
             deliveredContext,
-            isNativeSlashCommand,
+            isPlainPrompt,
           );
-          const text = isNativeSlashCommand
+          const text = isPlainPrompt
             ? messageText
             : t3AcpPromptWithInstructions({
                 prompt: messageText,
@@ -12168,7 +12180,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? {}
                   : { previousState: instructionState }),
               });
-          const sessionSetup = yield* Ref.get(activeSessionSetup);
           // The live value includes the agent's default; only the spec's category is named as effort.
           const thoughtLevel = (yield* runtime.getConfigOptions).find(
             (option) => option.type === "select" && option.category === "thought_level",
@@ -12187,7 +12198,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const runtimeInstructionsDigest = runtimeInstructionDigest(runtimeInstructions);
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
-            !isNativeSlashCommand &&
+            !isPlainPrompt &&
             (compactionMarker !== undefined ||
               delivered?.runtimeInstructions?.landed !== true ||
               delivered.runtimeInstructions.digest !== runtimeInstructionsDigest);
@@ -12233,11 +12244,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const restartRuntimeAfterTeardownIfRequired = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
+          nextSessionId?: string,
         ) {
+          if (
+            nextSessionId !== undefined &&
+            flavor.needsOtherRuntime !== undefined &&
+            !(yield* Ref.get(runtimeRestartRequired)) &&
+            (yield* flavor.needsOtherRuntime(nextSessionId))
+          ) {
+            yield* advanceRuntimeCallbackGeneration;
+            yield* requireRuntimeRestart;
+          }
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
           if (!restartRequired) return false;
           yield* reportStartupPhase("launch");
-          yield* restartAcpRuntime(threadId).pipe(
+          yield* restartAcpRuntime(threadId, nextSessionId).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),
           );
           yield* Ref.set(runtimeRestartRequired, false);
@@ -12700,6 +12721,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
+              requestedSessionId,
             );
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
@@ -13329,7 +13351,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const appContextEntries = unsentAcpAppContext(
                     turnInput.appContext,
                     seenAppContext,
-                    isNativeSlashCommand,
+                    isNativeSlashCommand ||
+                      (yield* Ref.get(activeSessionSetup))?.takesPlainPrompts === true,
                   );
                   const appContextBefore = context.appContextOffered;
                   const appContextOffered =
@@ -13830,6 +13853,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                   const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
                     threadInput.providerThread.appThreadId,
+                    sessionId,
                   ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
                   if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
                     yield* Ref.set(snapshot, emptySnapshotState());

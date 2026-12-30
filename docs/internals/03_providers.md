@@ -77,14 +77,16 @@ and permission claims match what the protocol can enforce.
 
 ### Agents in a workmux pane
 
-A Claude or Pi session must have one process: two of them write to the same file without seeing each other's turns. So whenever a live tmux pane holds the session, T3 uses that process instead of starting one. For Claude, `WorkmuxClaudeQuery` wraps the query runner, the one place that opens Claude. For Pi, `WorkmuxPiConnection` implements the `PiSessionHost` that the adapter asks before it launches Pi. The adapters stay unaware of the pane.
+A Claude or Pi session must have one process: two of them write to the same file without seeing each other's turns. Antigravity locks a conversation to the process that has it open. So whenever a live tmux pane holds the session, T3 uses that process instead of starting one. For Claude, `WorkmuxClaudeQuery` wraps the query runner, the one place that opens Claude. For Pi, `WorkmuxPiConnection` implements the `PiSessionHost` that the adapter asks before it launches Pi. For Antigravity, `WorkmuxAntigravitySession` is the `AntigravitySessionHost` that stands in for the `agy acp` runtime. The adapters stay unaware of the pane.
 
 Claude Code has no API for a session it runs interactively, so the bridge reads its transcript and types into the pane. Pi does not even record which session a terminal has open, but it loads extensions. T3 installs `paneExtension.ts` in Pi's config directory, and it serves the session on a socket there. That extension runs in the user's own Pi, at the version T3 had when Pi loaded it, so a change to its messages needs a new `PI_PANE_PROTOCOL`.
+
+`agy` records which conversation a process has open only as a lock file it keeps open, so finding it takes `/proc`. Its transcript does not mark the end of a turn that ran out of retries or was canceled before the first reply, so those end on a timeout. Enter accepts a permission prompt that is open in the pane, which runs the command, so T3 must check for one before it types. `agy acp` keeps its sessions apart from the terminal's: once the terminal lets a session go, T3 goes on in a new one.
 
 Three rules keep a prompt from running twice or getting lost:
 
 - `WorkmuxBridge` starts a run for each prompt typed in the terminal and offers it for adoption first. The run follows an adopted prompt from its place in the session and never sends it.
-- Prompts T3 sends are marked, in T3's records for Claude and by the extension for Pi, so the bridge does not take them for typed ones.
+- Prompts T3 sends are marked, in T3's records for Claude and Antigravity and by the extension for Pi, so the bridge does not take them for typed ones.
 - T3's records and the session cursor are on disk, because either side can be mid-prompt when the server restarts. A restart continuation re-attaches to the turn instead of sending its text.
 
 ## Model manifest

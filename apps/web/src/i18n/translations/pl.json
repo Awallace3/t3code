@@ -11091,7 +11091,7 @@
   "2bcccc63d8bf9734": "Zresetuj kontynuowanie wątków po restartach do domyślnego",
   "648e1a87627b7bf8": "Nie pozwalaj komputerowi przechodzić w tryb uśpienia, gdy agenci pracują, i pozwól mu zasnąć po ich zakończeniu. Zamknięcie pokrywy laptopa nadal go usypia.",
   "6c79046ad1a11f7d": "Zresetuj nieusypianie podczas pracy agentów do domyślnego",
-  "6043d6916e39d4d8": "Pokazuj sesje Claude i Pi z paneli workmux jako wątki. Możesz je tu czytać i na nie odpowiadać, gdy nadal działają w terminalu. W Pi zostanie zainstalowane rozszerzenie.",
+  "e32f9bdba2701c00": "Pokazuj sesje Claude, Pi i Antigravity z paneli workmux jako wątki. Możesz je tu czytać i na nie odpowiadać, gdy nadal działają w terminalu. W Pi zostanie zainstalowane rozszerzenie.",
   "1412724aa9c57a3e": "Przywróć domyślne ustawienie Sesje workmux jako wątki",
   "a468efeb1dea3419": "Sprawdzaj procesy, użycie zasobów i logi w tym środowisku.",
   "87cd79254ab0a7e9": "Sprawdzaj procesy, użycie zasobów i logi w jednym środowisku naraz.",

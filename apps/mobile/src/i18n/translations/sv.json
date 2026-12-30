@@ -1818,7 +1818,7 @@
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
   "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "2ba2b9cf959dafb5": "Workmux-sessioner som trådar",
-  "6043d6916e39d4d8": "Visa Claude- och Pi-sessioner från workmux-rutor som trådar. Du kan läsa och svara på dem här medan de fortsätter att köras i terminalen. För Pi installeras ett tillägg.",
+  "e32f9bdba2701c00": "Visa Claude-, Pi- och Antigravity-sessioner från workmux-rutor som trådar. Du kan läsa och svara på dem här medan de fortsätter att köras i terminalen. För Pi installeras ett tillägg.",
   "b35682794f0edef1": "Anslutningar",
   "e629567149ce1724": "T3-konto",
   "d29aa6295b2ed960": "logga in",

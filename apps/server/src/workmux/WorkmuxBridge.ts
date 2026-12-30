@@ -1,8 +1,13 @@
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { isActiveRun } from "../orchestration-v2/CommandPolicy.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { field, text } from "../orchestration-v2/unknownField.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -20,14 +26,21 @@ import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import {
+  antigravityMessages,
+  antigravityTurnInputs,
+  readAntigravityTranscript,
+} from "./AntigravityTranscript.ts";
 import {
   claudeTurnInputs,
   parseClaudeTranscriptLine,
-  readClaudeTranscript,
+  readTranscriptLines,
   readClaudeTranscriptEvents,
   type ClaudeTranscriptLine,
 } from "./ClaudeTranscript.ts";
 import { piTurnInputs } from "./PiSession.ts";
+import * as WorkmuxAntigravityPanes from "./WorkmuxAntigravityPanes.ts";
 import * as WorkmuxPanes from "./WorkmuxPanes.ts";
 import * as WorkmuxPiPanes from "./WorkmuxPiPanes.ts";
 
@@ -37,7 +50,8 @@ const ABANDONED_TURN_MS = 30_000;
 /** The lines the importer reads: messages, titles and compactions. */
 const HISTORY_LINE = /"type":"(?:user|assistant|attachment|custom-title|ai-title|system)"/;
 
-type Driver = "claudeAgent" | "pi";
+type Driver = "claudeAgent" | "pi" | "antigravity";
+const ANTIGRAVITY = "antigravity";
 
 interface PaneSession {
   readonly driver: Driver;
@@ -67,12 +81,24 @@ interface SessionHistory {
   /** The turn that still runs, which gets a run instead of a place in the history. */
   readonly running: Input | undefined;
   readonly end: number;
-  readonly linesBefore: (end: number) => Array<string>;
+  readonly threadBefore: (
+    end: number,
+    lastActiveAtMs: number,
+  ) => Partial<AgentSessionScanner.AgentSessionThread> | null;
+}
+
+/** What one read of a transcript found after the cursor. */
+interface NewInputs {
+  readonly inputs: ReadonlyArray<Input>;
+  readonly inTurn: boolean;
+  readonly undecidedAt: number | undefined;
+  readonly end: number;
 }
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const bridgedMessageId = (uuid: string) => MessageId.make(`message:workmux:${uuid}`);
+const BRIDGED_MESSAGE_PREFIX = "message:workmux:";
+const bridgedMessageId = (uuid: string) => MessageId.make(`${BRIDGED_MESSAGE_PREFIX}${uuid}`);
 
 const importedThreadId = (session: PaneSession) =>
   AgentSessionImporter.importedSessionThreadId({
@@ -82,21 +108,26 @@ const importedThreadId = (session: PaneSession) =>
 
 /**
  * Shows the agent sessions of workmux panes as threads. It only starts runs for what was typed in
- * the terminal; `WorkmuxClaudeQuery` and `WorkmuxPiConnection` follow the pane for those and for
- * prompts sent from T3.
+ * the terminal; `WorkmuxClaudeQuery`, `WorkmuxPiConnection` and `WorkmuxAntigravitySession` follow
+ * the pane for those and for prompts sent from T3.
  */
 const make = Effect.gen(function* () {
   const panes = yield* WorkmuxPanes.WorkmuxPanes;
   const piPanes = yield* WorkmuxPiPanes.WorkmuxPiPanes;
+  const antigravityPanes = yield* WorkmuxAntigravityPanes.WorkmuxAntigravityPanes;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const importer = yield* AgentSessionImporter.AgentSessionImporter;
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sql = yield* SqlClient.SqlClient;
   const transcriptPaths = new Map<string, string>();
+  let openAntigravities = new Set<string>();
   /** Failures to log once: each repeats every poll until something about the session changes. */
   const reported = new Set<string>();
 
@@ -214,16 +245,7 @@ const make = Effect.gen(function* () {
       onNone: () => DateTime.nowUnsafe(),
       onSome: (date) => DateTime.makeUnsafe(date),
     });
-    const parsed = AgentSessionScanner.parseAgentSessionTranscript(
-      {
-        source: driver,
-        providerInstanceId,
-        fallbackSessionId: sessionId,
-        lastActiveAtMs: DateTime.toEpochMillis(updatedAt),
-        contents: "",
-      },
-      history.linesBefore(historyEnd),
-    );
+    const parsed = history.threadBefore(historyEnd, DateTime.toEpochMillis(updatedAt));
     yield* importer.importSession({
       project: workspace.project,
       session: {
@@ -267,6 +289,25 @@ const make = Effect.gen(function* () {
     yield* panes.setCursor(nativeId, { offset: historyEnd, inTurn: false });
   });
 
+  /** Claude's and Pi's history, read the way project import does. */
+  const parseHistory =
+    (
+      driver: Exclude<Driver, "antigravity">,
+      session: PaneSession,
+      linesBefore: (end: number) => Array<string>,
+    ): SessionHistory["threadBefore"] =>
+    (end, lastActiveAtMs) =>
+      AgentSessionScanner.parseAgentSessionTranscript(
+        {
+          source: driver,
+          providerInstanceId: session.providerInstanceId,
+          fallbackSessionId: session.sessionId,
+          lastActiveAtMs,
+          contents: "",
+        },
+        linesBefore(end),
+      );
+
   const importClaude = Effect.fn("WorkmuxBridge.importClaude")(function* (
     session: PaneSession,
     status: string,
@@ -280,7 +321,7 @@ const make = Effect.gen(function* () {
     }
     const lines: Array<ClaudeTranscriptLine> = [];
     const history: Array<{ readonly line: string; readonly start: number }> = [];
-    const end = yield* readClaudeTranscript(session.filePath, 0, (line, start, lineEnd) => {
+    const end = yield* readTranscriptLines(session.filePath, 0, (line, start, lineEnd) => {
       const event = parseClaudeTranscriptLine(line);
       if (event !== null) lines.push({ event, start, end: lineEnd });
       if (HISTORY_LINE.test(line)) history.push({ line, start });
@@ -299,8 +340,9 @@ const make = Effect.gen(function* () {
           ? inputs.findLast(({ event }) => event.type === "prompt")
           : undefined,
       end: undecidedAt ?? end,
-      linesBefore: (before) =>
+      threadBefore: parseHistory("claudeAgent", session, (before) =>
         history.filter(({ start }) => start < before).map(({ line }) => line),
+      ),
     });
   });
 
@@ -331,10 +373,51 @@ const make = Effect.gen(function* () {
         ? inputs.findLast(({ event }) => event.type === "prompt")
         : undefined,
       end: undecidedAt ?? entries.length,
-      linesBefore: (before) =>
+      threadBefore: parseHistory("pi", session, (before) =>
         [header, ...entries.slice(0, before)].map((entry) => encodeJson(entry)),
+      ),
     });
   });
+
+  const importAntigravity = Effect.fn("WorkmuxBridge.importAntigravity")(function* (
+    session: PaneSession,
+    pane: WorkmuxAntigravityPanes.AntigravityPane,
+  ) {
+    const { lines, end } = yield* readAntigravityTranscript(session.filePath, 0);
+    const { inputs, inTurn, undecidedAt } = antigravityTurnInputs(session.sessionId, lines);
+    yield* importHistory(session, {
+      inputs,
+      running:
+        inTurn && pane.working
+          ? inputs.findLast(({ event }) => event.type === "prompt")
+          : undefined,
+      end: undecidedAt ?? end,
+      threadBefore: (before, lastActiveAtMs) => {
+        const fallback = DateTime.formatIso(DateTime.makeUnsafe(lastActiveAtMs));
+        const all = antigravityMessages(lines, before).map((message) => ({
+          ...message,
+          createdAt: message.createdAt ?? fallback,
+        }));
+        const [first] = all;
+        if (first === undefined) return null;
+        const messages =
+          all.length <= AgentSessionScanner.MAX_IMPORTED_MESSAGES
+            ? all
+            : [first, ...all.slice(1 - AgentSessionScanner.MAX_IMPORTED_MESSAGES)];
+        return {
+          createdAt: first.createdAt,
+          messages,
+          omittedMessageCount: all.length - messages.length,
+        };
+      },
+    });
+  });
+
+  const heldAdoptions = new Set<string>();
+  const hasNextAdoption = (sessionId: string) =>
+    panes
+      .pendingAdoptions()
+      .some((adopted) => adopted.sessionId === sessionId && !heldAdoptions.has(adopted.uuid));
 
   /** Starts or steers a run for one input. False when it has to wait for a later poll. */
   const bridgeInput = Effect.fn("WorkmuxBridge.bridgeInput")(function* (
@@ -350,7 +433,7 @@ const make = Effect.gen(function* () {
     // The query holds the turn open at this message until its run can take it.
     if (
       event.type === "steer" &&
-      (panes.hasAdoption(sessionId) || (isSteer && thread.activityRunStatus !== "running"))
+      (hasNextAdoption(sessionId) || (isSteer && thread.activityRunStatus !== "running"))
     ) {
       return false;
     }
@@ -388,6 +471,30 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  /**
+   * T3 holds the queue after a turn that failed or was stopped, but a prompt from the terminal has
+   * run already. Starting it releases the whole queue, so messages the user queued in T3 keep it.
+   */
+  const releaseHeldAdoption = Effect.fnUntraced(function* (
+    uuid: string,
+    run: OrchestrationV2Run,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    heldAdoptions.add(uuid);
+    const isBridged = ({ userMessageId }: OrchestrationV2Run) =>
+      userMessageId.startsWith(BRIDGED_MESSAGE_PREFIX);
+    if (runs.some(isActiveRun)) return;
+    if (!runs.every((other) => other.status !== "queued" || isBridged(other))) return;
+    yield* threads
+      .dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(`workmux:release:${uuid}`),
+        threadId: run.threadId,
+        runId: run.id,
+      })
+      .pipe(Effect.ignore);
+  });
+
   /** A run can end before it reaches its prompt, such as a queued one the user removes. */
   const dropAbandonedAdoptions = Effect.fnUntraced(function* () {
     for (const { offset, sessionId, threadId, uuid } of panes.pendingAdoptions()) {
@@ -397,6 +504,10 @@ const make = Effect.gen(function* () {
       // One that joined another run has none of its own.
       const isPending =
         own === undefined ? runs.some(isActiveRun) : own.status === "queued" || isActiveRun(own);
+      heldAdoptions.delete(uuid);
+      if (own?.status === "queued" && own.queueHeld === true) {
+        yield* releaseHeldAdoption(uuid, own, runs);
+      }
       if (isPending) continue;
       yield* panes.dropAdoption(sessionId, uuid);
       // A crash right after the offer leaves a prompt T3 never got, which the next poll sends again.
@@ -417,17 +528,11 @@ const make = Effect.gen(function* () {
     return thread === null || thread.archivedAt !== null ? undefined : thread;
   });
 
-  const syncClaude = Effect.fnUntraced(function* (session: PaneSession, status: string) {
-    const { nativeId, filePath } = session;
-    // Two Claude processes would write to one transcript.
-    if (!(yield* panes.releaseOwnProcess(nativeId))) return;
-    if (panes.cursor(nativeId) === undefined) yield* importClaude(session, status);
-    const cursor = panes.cursor(nativeId);
-    if (cursor === undefined) return;
-    if (Number((yield* fileSystem.stat(filePath)).size) <= cursor.offset) return;
-    const { lines, end } = yield* readClaudeTranscriptEvents(filePath, cursor.offset);
-    const { inputs, inTurn, undecidedAt } = claudeTurnInputs(lines, cursor.inTurn);
-    if (inputs.length > 0 && (yield* openThread(session)) === undefined) return;
+  const takeInputs = Effect.fnUntraced(function* (
+    session: PaneSession,
+    { end, inputs, inTurn, undecidedAt }: NewInputs,
+  ) {
+    const { nativeId } = session;
     for (const input of inputs) {
       if (yield* bridgeInput(session, input)) {
         yield* panes.setCursor(nativeId, { offset: input.end, inTurn: true });
@@ -440,6 +545,79 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* panes.setCursor(nativeId, { offset: undecidedAt ?? end, inTurn });
+  });
+
+  const syncClaude = Effect.fnUntraced(function* (session: PaneSession, status: string) {
+    const { nativeId, filePath } = session;
+    // Two Claude processes would write to one transcript.
+    if (!(yield* panes.releaseOwnProcess(nativeId))) return;
+    if (panes.cursor(nativeId) === undefined) yield* importClaude(session, status);
+    const cursor = panes.cursor(nativeId);
+    if (cursor === undefined) return;
+    if (Number((yield* fileSystem.stat(filePath)).size) <= cursor.offset) return;
+    const { lines, end } = yield* readClaudeTranscriptEvents(filePath, cursor.offset);
+    const found = claudeTurnInputs(lines, cursor.inTurn);
+    if (found.inputs.length > 0 && (yield* openThread(session)) === undefined) return;
+    yield* takeInputs(session, { ...found, end });
+  });
+
+  /** T3's own agy cannot open the terminal's sessions, so it goes on in a new one after agy quits. */
+  const isStillInPane = Effect.fnUntraced(function* (
+    session: PaneSession,
+    thread: OrchestrationV2ThreadShell,
+  ) {
+    const { providerThreads } = yield* threads.getThreadRecords(thread.id, ["providerThreads"]);
+    const active = providerThreads.find(({ id }) => id === thread.activeProviderThreadId);
+    if (active?.nativeThreadRef?.nativeId === session.nativeId) {
+      // T3 gives a session up when it cannot open it, but the terminal has it open again.
+      if (active.status === "error") {
+        const occurredAt = yield* DateTime.now;
+        yield* eventSink.writeIfProviderThreadUnchanged({
+          expected: active,
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: thread.id }),
+              type: "provider-thread.updated",
+              threadId: thread.id,
+              driver: active.driver,
+              providerInstanceId: active.providerInstanceId,
+              occurredAt,
+              payload: { ...active, status: "idle", updatedAt: occurredAt },
+            },
+          ],
+        });
+      }
+      return true;
+    }
+    yield* reportOnce(session.nativeId, "The thread of a workmux pane went on without the pane", {
+      threadId: thread.id,
+    });
+    return false;
+  });
+
+  const syncAntigravity = Effect.fnUntraced(function* (
+    session: PaneSession,
+    pane: WorkmuxAntigravityPanes.AntigravityPane,
+  ) {
+    const { nativeId, filePath, sessionId } = session;
+    // agy opens the conversation a moment before it writes the first prompt.
+    const stats = yield* fileSystem.stat(filePath).pipe(Effect.option);
+    if (Option.isNone(stats)) return;
+    if (panes.cursor(nativeId) === undefined) yield* importAntigravity(session, pane);
+    if (!openAntigravities.has(sessionId)) {
+      const thread = yield* openThread(session);
+      if (thread !== undefined) yield* isStillInPane(session, thread);
+      openAntigravities.add(sessionId);
+    }
+    const cursor = panes.cursor(nativeId);
+    if (cursor === undefined || Number(stats.value.size) <= cursor.offset) return;
+    const { lines, end } = yield* readAntigravityTranscript(filePath, cursor.offset);
+    const found = antigravityTurnInputs(sessionId, lines, cursor.inTurn);
+    if (found.inputs.length > 0) {
+      const thread = yield* openThread(session);
+      if (thread === undefined || !(yield* isStillInPane(session, thread))) return;
+    }
+    yield* takeInputs(session, { ...found, end });
   });
 
   /** Pi's follower moves the cursor over what its run shows, so this only takes what is after it. */
@@ -485,10 +663,27 @@ const make = Effect.gen(function* () {
     yield* bridgeInput(session, input);
   });
 
+  const configDirs = (driver: Exclude<Driver, "antigravity">) =>
+    scanner.configDirs(driver).pipe(Effect.withTracerEnabled(false));
+
+  /** Terminals share one agy home, so all their sessions go to the first enabled instance. */
+  const antigravityInstance = Effect.fnUntraced(function* () {
+    const { providerInstances } = yield* settings.getSettings;
+    const instances = {
+      // The default instance exists without an entry in the settings.
+      [ANTIGRAVITY]: { driver: ProviderDriverKind.make(ANTIGRAVITY) },
+      ...providerInstances,
+    };
+    const id = Object.entries(instances).find(
+      ([, instance]) => instance.driver === ANTIGRAVITY && resolveProviderInstanceEnabled(instance),
+    )?.[0];
+    return id === undefined ? undefined : ProviderInstanceId.make(id);
+  });
+
   // Untraced: it runs every two seconds, and mostly finds nothing.
   const sync = Effect.fnUntraced(function* () {
     yield* dropAbandonedAdoptions();
-    for (const { configDir, providerInstanceId } of yield* scanner.configDirs("claudeAgent")) {
+    for (const { configDir, providerInstanceId } of yield* configDirs("claudeAgent")) {
       for (const { cwd, sessionId, status } of yield* panes.list(configDir)) {
         const filePath =
           transcriptPaths.get(sessionId) ?? (yield* panes.transcriptPath({ configDir, sessionId }));
@@ -508,7 +703,7 @@ const make = Effect.gen(function* () {
         ).pipe(reportFailure(sessionId));
       }
     }
-    for (const { configDir, providerInstanceId } of yield* scanner.configDirs("pi")) {
+    for (const { configDir, providerInstanceId } of yield* configDirs("pi")) {
       yield* piPanes.syncExtension(configDir);
       for (const pane of yield* piPanes.list(configDir)) {
         const { cwd, sessionFile, sessionId } = pane;
@@ -524,6 +719,28 @@ const make = Effect.gen(function* () {
           pane,
         ).pipe(reportFailure(sessionFile));
       }
+    }
+    const antigravities = yield* antigravityPanes.list;
+    openAntigravities = openAntigravities.intersection(
+      new Set(antigravities.map(({ sessionId }) => sessionId)),
+    );
+    if (antigravities.length === 0) return;
+    const providerInstanceId = yield* antigravityInstance();
+    if (providerInstanceId === undefined) return;
+    for (const pane of antigravities) {
+      const { cwd, sessionId } = pane;
+      const filePath = antigravityPanes.transcriptPath(sessionId);
+      yield* syncAntigravity(
+        {
+          driver: ANTIGRAVITY,
+          providerInstanceId,
+          sessionId,
+          nativeId: sessionId,
+          cwd,
+          filePath,
+        },
+        pane,
+      ).pipe(reportFailure(sessionId));
     }
   });
 

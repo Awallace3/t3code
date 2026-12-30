@@ -1846,7 +1846,7 @@
   "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
   "6422aaf10e826a7a": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "2ba2b9cf959dafb5": "Workmux-Sitzungen als Threads",
-  "6043d6916e39d4d8": "Claude- und Pi-Sitzungen aus Workmux-Panes als Threads anzeigen. Du kannst sie hier lesen und beantworten, während sie im Terminal weiterlaufen. Für Pi wird dabei eine Erweiterung installiert.",
+  "e32f9bdba2701c00": "Claude-, Pi- und Antigravity-Sitzungen aus Workmux-Panes als Threads anzeigen. Du kannst sie hier lesen und beantworten, während sie im Terminal weiterlaufen. Für Pi wird dabei eine Erweiterung installiert.",
   "b35682794f0edef1": "Verbindungen",
   "e629567149ce1724": "T3-Konto",
   "d29aa6295b2ed960": "anmelden",

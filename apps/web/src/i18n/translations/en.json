@@ -9845,7 +9845,7 @@
   "2bcccc63d8bf9734": "Reset continue threads after restarts to default",
   "648e1a87627b7bf8": "Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep.",
   "6c79046ad1a11f7d": "Reset keep awake while agents work to default",
-  "6043d6916e39d4d8": "Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.",
+  "e32f9bdba2701c00": "Show Claude, Pi and Antigravity sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.",
   "1412724aa9c57a3e": "Reset Workmux sessions as threads to default",
   "a468efeb1dea3419": "Inspect processes, resource use, and logs on this environment.",
   "87cd79254ab0a7e9": "Inspect processes, resource use, and logs on one environment at a time.",

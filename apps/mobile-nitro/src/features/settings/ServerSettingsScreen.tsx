@@ -1157,7 +1157,7 @@ function MaintenanceSections(props: {
           m(msg("Workmux sessions as threads")),
           m(
             msg(
-              "Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.",
+              "Show Claude, Pi and Antigravity sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.",
             ),
           ),
         )}

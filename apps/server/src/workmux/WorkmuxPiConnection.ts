@@ -406,6 +406,10 @@ const openPaneConnection = Effect.fn("WorkmuxPiConnection.open")(function* (
     );
   });
 
+  const readModel = Effect.map(client.request({ type: "get_state" }), (state) =>
+    field(state, "model"),
+  );
+
   const request: PiRpcConnection["request"] = (record) => {
     switch (record.type) {
       case "get_state":
@@ -418,9 +422,9 @@ const openPaneConnection = Effect.fn("WorkmuxPiConnection.open")(function* (
         return client.request({ type: "get_state" });
       // The terminal's Pi keeps the model, name and queue it has there.
       case "set_model":
-        return Effect.succeed(pane.model);
+        return readModel;
       case "get_available_models":
-        return Effect.succeed({ models: [pane.model] });
+        return Effect.map(readModel, (model) => ({ models: [model] }));
       case "set_thinking_level":
       case "set_session_name":
         return Effect.undefined;

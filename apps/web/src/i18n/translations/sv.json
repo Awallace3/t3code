@@ -10117,7 +10117,7 @@
   "2bcccc63d8bf9734": "Återställ fortsätt trådar efter omstarter till standard",
   "648e1a87627b7bf8": "Hindra datorn från att gå i viloläge medan agenter arbetar, och låt den vila när de är klara. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "6c79046ad1a11f7d": "Återställ håll vaken medan agenter arbetar till standard",
-  "6043d6916e39d4d8": "Visa Claude- och Pi-sessioner från workmux-rutor som trådar. Du kan läsa och svara på dem här medan de fortsätter att köras i terminalen. För Pi installeras ett tillägg.",
+  "e32f9bdba2701c00": "Visa Claude-, Pi- och Antigravity-sessioner från workmux-rutor som trådar. Du kan läsa och svara på dem här medan de fortsätter att köras i terminalen. För Pi installeras ett tillägg.",
   "1412724aa9c57a3e": "Återställ Workmux-sessioner som trådar till standard",
   "a468efeb1dea3419": "Granska processer, resursanvändning och loggar i den här miljön.",
   "87cd79254ab0a7e9": "Granska processer, resursanvändning och loggar i en miljö i taget.",

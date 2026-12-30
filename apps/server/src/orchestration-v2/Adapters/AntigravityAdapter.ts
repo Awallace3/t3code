@@ -80,6 +80,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import { AntigravitySessionHost } from "../../provider/acp/AntigravitySessionHost.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -187,6 +188,7 @@ interface AntigravityFlavorServices {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly host: ProviderHost.ProviderHost["Service"];
+  readonly sessionHost?: typeof AntigravitySessionHost.Service;
 }
 
 export function makeAntigravityAcpAdapterFlavor(
@@ -198,8 +200,30 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  // Their logs are not in the profile, and their runtimes report failed turns themselves.
+  const attachedSessions = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
-    function* (input: AcpAdapterRuntimeInput) {
+    function* ({ nextSessionId, ...input }: AcpAdapterRuntimeInput) {
+      const sessionId = input.resumeSessionId ?? nextSessionId;
+      const attached =
+        sessionId === undefined || options.sessionHost === undefined
+          ? undefined
+          : yield* options.sessionHost.attach({ sessionId, onTermination: input.onTermination });
+      if (sessionId !== undefined && attached !== undefined) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => attachedSessions.add(sessionId)),
+          () => Effect.sync(() => attachedSessions.delete(sessionId)),
+        );
+        const plans = makeAntigravityUpdateStepsPlans();
+        return {
+          ...attached,
+          handleSessionUpdate: (handler) =>
+            attached.handleSessionUpdate((notification) => {
+              const update = plans(notification);
+              return update === undefined ? Effect.void : handler(update);
+            }),
+        } satisfies typeof attached;
+      }
       const scope = yield* Scope.fork(yield* Effect.scope);
       const profileMcpLogFile =
         profileDirectory === undefined
@@ -521,6 +545,10 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
+    needsOtherRuntime: (sessionId) =>
+      options.sessionHost === undefined || attachedSessions.has(sessionId)
+        ? Effect.succeed(false)
+        : options.sessionHost.hasSession(sessionId),
     promptFailure: antigravityPromptFailure,
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
@@ -532,7 +560,9 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            attachedSessions.has(sessionId)
+              ? Effect.succeed(() => Effect.undefined)
+              : watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({
               sessionId,
@@ -605,6 +635,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
+    sessionHost: yield* AntigravitySessionHost,
   };
   return yield* makeAcpAdapter({
     instanceId: options.instanceId,

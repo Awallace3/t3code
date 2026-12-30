@@ -179,7 +179,7 @@ export function parseClaudeTranscriptLine(line: string): ClaudeTranscriptEvent |
  * Reads the complete lines from `offset` on. `onLine` sees every line, in order, and stops the read
  * by returning false. Returns the offset after the last line it took. Untraced: followers poll it.
  */
-export const readClaudeTranscript = Effect.fnUntraced(function* (
+export const readTranscriptLines = Effect.fnUntraced(function* (
   filePath: string,
   offset: number,
   onLine: (line: string, start: number, end: number) => boolean | void,
@@ -219,7 +219,7 @@ export const readClaudeTranscriptEvents = Effect.fnUntraced(function* (
   offset: number,
 ) {
   const lines: Array<ClaudeTranscriptLine> = [];
-  const end = yield* readClaudeTranscript(filePath, offset, (line, start, lineEnd) => {
+  const end = yield* readTranscriptLines(filePath, offset, (line, start, lineEnd) => {
     const event = parseClaudeTranscriptLine(line);
     if (event !== null) lines.push({ event, start, end: lineEnd });
   });

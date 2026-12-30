@@ -12,6 +12,8 @@ import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as WorkmuxAntigravityPanes from "../workmux/WorkmuxAntigravityPanes.ts";
+import * as WorkmuxAntigravitySession from "../workmux/WorkmuxAntigravitySession.ts";
 import * as WorkmuxClaudeQuery from "../workmux/WorkmuxClaudeQuery.ts";
 import * as WorkmuxPanes from "../workmux/WorkmuxPanes.ts";
 import * as WorkmuxPiConnection from "../workmux/WorkmuxPiConnection.ts";
@@ -70,6 +72,10 @@ export const layer = Layer.mergeAll(
   ),
   WorkmuxPiConnection.layer.pipe(
     Layer.provide(WorkmuxPiPanes.layer),
+    Layer.provide(WorkmuxPanes.layer),
+  ),
+  WorkmuxAntigravitySession.layer.pipe(
+    Layer.provide(WorkmuxAntigravityPanes.layer),
     Layer.provide(WorkmuxPanes.layer),
   ),
   CodexAdapterSupport.layerAppServerClientFactory,

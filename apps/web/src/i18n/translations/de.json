@@ -10623,7 +10623,7 @@
   "2bcccc63d8bf9734": "Threads nach Neustarts fortsetzen auf Standard zurücksetzen",
   "648e1a87627b7bf8": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten, und ihn danach wieder schlafen lassen. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "6c79046ad1a11f7d": "Wach halten, während Agenten arbeiten auf Standard zurücksetzen",
-  "6043d6916e39d4d8": "Claude- und Pi-Sitzungen aus Workmux-Panes als Threads anzeigen. Du kannst sie hier lesen und beantworten, während sie im Terminal weiterlaufen. Für Pi wird dabei eine Erweiterung installiert.",
+  "e32f9bdba2701c00": "Claude-, Pi- und Antigravity-Sitzungen aus Workmux-Panes als Threads anzeigen. Du kannst sie hier lesen und beantworten, während sie im Terminal weiterlaufen. Für Pi wird dabei eine Erweiterung installiert.",
   "1412724aa9c57a3e": "Workmux-Sitzungen als Threads auf Standard zurücksetzen",
   "a468efeb1dea3419": "Prozesse, Ressourcennutzung und Logs in dieser Umgebung untersuchen.",
   "87cd79254ab0a7e9": "Prozesse, Ressourcennutzung und Logs jeweils einer Umgebung untersuchen.",

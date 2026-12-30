@@ -56,7 +56,11 @@ const decodeRecord = Schema.decodeUnknownOption(
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-export interface PiPane extends PiPaneState {
+/** What the polls keep of a pane. Whether Pi is busy changes without them noticing. */
+export interface PiPane extends Pick<
+  PiPaneState,
+  "tmux" | "sessionId" | "sessionFile" | "cwd" | "entryCount"
+> {
   readonly socketPath: string;
   readonly label: string;
 }
@@ -186,6 +190,10 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const panes = yield* WorkmuxPanes.WorkmuxPanes;
   const installedIn = new Set<string>();
+  const known = new Map<
+    string,
+    { readonly state: PiPaneState; readonly stamp: string | undefined }
+  >();
 
   const ask = Effect.fnUntraced(function* (socketPath: string, record: PiRpcRecord) {
     const client = yield* connect(socketPath);
@@ -193,6 +201,45 @@ const make = Effect.gen(function* () {
   }, Effect.scoped);
 
   // Untraced below: the bridge polls these.
+  const fileStamp = (filePath: string) =>
+    fileSystem.stat(filePath).pipe(
+      Effect.map(
+        ({ ino, mtime, size }) =>
+          `${Option.getOrUndefined(ino)}:${Option.getOrUndefined(mtime)?.getTime()}:${size}`,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  /**
+   * Pi appends every entry to its session file, and opens a new socket for another session, so a
+   * pane needs asking only when one of the two changed. Answers take longer the longer the session.
+   */
+  const stateStamp = Effect.fnUntraced(function* (socketPath: string, sessionFile: string) {
+    const session = yield* fileStamp(sessionFile);
+    return session === undefined ? undefined : `${yield* fileStamp(socketPath)} ${session}`;
+  });
+
+  const readState = Effect.fnUntraced(function* (socketPath: string) {
+    const last = known.get(socketPath);
+    // Taken before asking, so an entry that lands in between is asked for next time.
+    const stamp =
+      last === undefined ? undefined : yield* stateStamp(socketPath, last.state.sessionFile);
+    if (last !== undefined && stamp !== undefined && stamp === last.stamp) return last.state;
+    const answer = yield* ask(socketPath, { type: "get_state" }).pipe(
+      Effect.flatMap(decodeState),
+      Effect.timeoutOption(REQUEST_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none<PiPaneState>()),
+    );
+    if (Option.isNone(answer)) {
+      known.delete(socketPath);
+      return undefined;
+    }
+    const state = answer.value;
+    const isSameFile = state.sessionFile === last?.state.sessionFile;
+    known.set(socketPath, { state, stamp: isSameFile ? stamp : undefined });
+    return state;
+  });
+
   const openSessions = Effect.fnUntraced(function* (agentDir: string) {
     if (!(yield* panes.enabled)) return [];
     const directory = path.join(agentDir, "t3code");
@@ -204,17 +251,12 @@ const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (name) {
         const socketPath = path.join(directory, name);
         if (!isProcessAlive(Number.parseInt(name, 10))) {
+          known.delete(socketPath);
           yield* fileSystem.remove(socketPath).pipe(Effect.ignore);
           return undefined;
         }
-        const state = yield* ask(socketPath, { type: "get_state" }).pipe(
-          Effect.flatMap(decodeState),
-          Effect.timeoutOption(REQUEST_TIMEOUT),
-          Effect.orElseSucceed(() => Option.none<PiPaneState>()),
-        );
-        return Option.isSome(state) && state.value.protocol === PI_PANE_PROTOCOL
-          ? { ...state.value, socketPath }
-          : undefined;
+        const state = yield* readState(socketPath);
+        return state?.protocol === PI_PANE_PROTOCOL ? { ...state, socketPath } : undefined;
       }),
       { concurrency: 8 },
     );

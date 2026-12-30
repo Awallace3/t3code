@@ -6,7 +6,8 @@ export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]
 export type AgentSessionSource = typeof AgentSessionSource.Type;
 
 export const AgentSessionImportSource = Schema.Struct({
-  provider: AgentSessionSource,
+  // Project import does not scan for Antigravity, but a session open in a terminal can come in.
+  provider: Schema.Literals([...AgentSessionSource.literals, "antigravity"]),
   providerInstanceId: ProviderInstanceId,
   providerSessionId: TrimmedNonEmptyString,
   filePath: TrimmedNonEmptyString,

@@ -911,7 +911,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         "workmuxThreads",
                         projectSelected
                           ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Show Claude and Pi sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.`,
+                          : gt`Show Claude, Pi and Antigravity sessions from workmux panes as threads. You can read and answer them here while they keep running in the terminal. For Pi, this installs an extension.`,
                       )}
                       value={uniform("workmuxThreads")}
                       disabled={disabledFor("workmuxThreads")}

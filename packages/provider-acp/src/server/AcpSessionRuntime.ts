@@ -185,6 +185,8 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
   readonly acceptsHttpMcpServers?: boolean;
+  /** The session belongs to the user's own agent, so it gets their words without T3 Code's notes. */
+  readonly takesPlainPrompts?: boolean;
 }
 
 export interface AcpSessionActivationOptions {
