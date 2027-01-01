@@ -495,6 +495,13 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
       continue;
     }
 
+    // The PTY looks up Neovim on PATH, so desktop install fallbacks would be false positives.
+    if (editor.id === "nvim") {
+      if (yield* isCommandAvailable(platform === "win32" ? "nvim.exe" : "nvim", { env })) {
+        available.push(editor.id);
+      }
+      continue;
+    }
     const command = yield* resolveEditorCommand(editor, env);
     if (Option.isSome(command)) {
       available.push(editor.id);
@@ -568,6 +575,11 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   const editorDef = EDITORS.find((editor) => editor.id === input.editor);
   if (!editorDef) {
     return yield* new ExternalLauncherUnknownEditorError({ editor: input.editor });
+  }
+
+  // Neovim needs a PTY and the terminal:operate grant.
+  if (editorDef.id === "nvim") {
+    return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
 
   const target = input.cwd;

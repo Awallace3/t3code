@@ -3,6 +3,8 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildRemoteOpenUrl, type EditorId } from "@t3tools/contracts/editor";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 
+import { editorTargets } from "@t3tools/client-runtime/state/shell";
+import { useNeovim } from "./neovim";
 import { contextMenuSourceOf } from "./contextMenuSource";
 import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
@@ -119,11 +121,11 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
-  const availableEditors = isLocalExec
-    ? (localEditors ?? [])
-    : mode === "remote-links"
-      ? remoteCapableEditors
-      : [];
+  const neovim = useNeovim(environmentId);
+  const availableEditors = editorTargets(
+    isLocalExec ? (localEditors ?? []) : mode === "remote-links" ? remoteCapableEditors : [],
+    neovim !== null,
+  );
   // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
   const revealLabel = useAtomValue(configAtom, (config) =>
     isLocalExec &&
@@ -162,6 +164,16 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     if (reveal && capabilities.revealLabel === undefined) return;
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
+    if (editor === "nvim") {
+      if ((await neovim?.({ path: absolutePath }))?._tag !== "Success") {
+        toastManager.add({
+          type: "error",
+          title: editorFailureTitle(editor),
+          description: absolutePath,
+        });
+      }
+      return;
+    }
     if (remoteHost !== null) {
       const url = buildRemoteOpenUrl({
         editor,

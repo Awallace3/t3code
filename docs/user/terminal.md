@@ -14,6 +14,12 @@ Example for Git Bash on Windows (PowerShell, then fully quit and reopen T3 Code)
 
 > Note: Use `bin\bash.exe`, not `git-bash.exe`. Remove with `$null` to restore the default.
 
+## Open in Neovim
+
+In thread details, choose **Neovim** from the editor menu, then select **Open in Neovim**. The editor shortcut (`Ctrl+O` or `Cmd+O`) uses the same choice. On mobile, select **Open in Neovim** from the thread menu.
+
+Each open starts a separate integrated terminal in the thread’s checkout. For remote threads, Neovim runs on the connected machine over your existing T3 connection. The option appears when the environment’s T3 server can find `nvim` on its `PATH` and your connection can operate terminals.
+
 ## Links that open a browser
 
 When a command in a terminal on a Linux host opens a web page, such as `gh auth login --web` or a dev server's `--open`:

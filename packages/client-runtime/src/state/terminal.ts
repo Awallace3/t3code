@@ -1,4 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   chunkTerminalWrite,
@@ -39,6 +40,30 @@ import {
   type TerminalBufferState,
 } from "./terminalSession.ts";
 import { terminalOutputText, withoutTerminalQueries } from "./terminalOutput.ts";
+
+export function neovimTerminal(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot: string;
+  readonly worktreePath: string | null;
+  readonly uuid: string;
+  readonly target?: TerminalOpenInput["neovim"];
+}) {
+  const location = { project: { cwd: input.workspaceRoot }, worktreePath: input.worktreePath };
+  const cwd = projectScriptCwd(location);
+  return {
+    environmentId: input.environmentId,
+    input: {
+      threadId: input.threadId,
+      // Keep editor sessions out of the reusable numbered script terminals.
+      terminalId: `nvim-${input.uuid}`,
+      cwd,
+      worktreePath: input.worktreePath,
+      env: projectScriptRuntimeEnv(location),
+      neovim: input.target ?? { path: cwd },
+    },
+  };
+}
 
 interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;

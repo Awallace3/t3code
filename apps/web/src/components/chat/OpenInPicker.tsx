@@ -7,16 +7,11 @@ import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
-import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
-import { usePreferredEditor } from "../../editorPreferences";
+import { OPEN_FAVORITE_EDITOR_ATTRIBUTE, usePickerEditors } from "./OpenInPickerShortcut";
+import { useNeovim } from "../../neovim";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  openRemoteEditorUrl,
-  useRemoteCapableEditors,
-  useRemoteOpenHint,
-  useRemoteOpenState,
-} from "../../remoteOpen";
+import { openRemoteEditorUrl, useRemoteOpenHint } from "../../remoteOpen";
 import { environmentCatalog } from "../../connection/catalog";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
@@ -36,7 +31,7 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
 
 type OpenInOption = EditorIconOption & { label: string };
@@ -87,20 +82,17 @@ export const OpenInPicker = memo(function OpenInPicker({
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = useRef<HTMLDivElement | null>(null);
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
-  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
-  const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
+  const neovim = useNeovim(environmentId);
+  const { remote, canOperateHost, effectiveEditors, preferredEditor, setPreferredEditor } =
+    usePickerEditors(environmentId, availableEditors, neovim);
+  const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost && !neovim;
+  const canOpenEditor = !!neovim || (remote.mode !== "remote-unavailable" && !isHostEditorDenied);
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
-  const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useAtomValue(
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.entries.get(environmentId)?.target.label ?? null,
   );
-  // Remote editors run on the viewing machine; only desktop can probe that PATH.
-  const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
-  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
 
@@ -108,6 +100,11 @@ export const OpenInPicker = memo(function OpenInPicker({
     if (!openInCwd) return false;
     const editor = editorId ?? preferredEditor;
     if (!editor || isEditorUnavailable(editor)) return false;
+    if (editor === "nvim") {
+      if (!neovim || (await neovim({ path: openInCwd }))._tag !== "Success") return false;
+      setPreferredEditor(editor);
+      return true;
+    }
     if (remote.mode === "remote-unavailable") return false;
     if (remote.mode === "remote-links") {
       const url = buildRemoteOpenUrl({
@@ -154,7 +151,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     : gt({ context: "verb, opens the project in the preferred editor" })`Open`;
 
   const unavailableReason =
-    remote.mode === "remote-unavailable"
+    remote.mode === "remote-unavailable" && !neovim
       ? environmentLabel !== null
         ? gt`No SSH route to ${{ environment: environmentLabel }}`
         : gt`No SSH route to this machine`
@@ -188,7 +185,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
+          {remote.mode === "remote-links" && !neovim && !remoteHintSeen && (
             <MenuItem disabled>
               {environmentLabel !== null
                 ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`

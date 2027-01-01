@@ -19,7 +19,11 @@ import {
   serverEnvironment,
   useEnvironmentScope,
 } from "../../state/server.ts";
-import { useKnownTerminalSessions } from "../../state/terminal.ts";
+import { neovimTerminal } from "@t3tools/client-runtime/state/terminal";
+import { runAtomCommand, atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { showAlert } from "../../ui/uikit.ts";
+import { terminalEnvironment, useKnownTerminalSessions } from "../../state/terminal.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -47,6 +51,7 @@ import {
  */
 export function useThreadTerminalMenu(input: {
   readonly threadRef: ScopedThreadRef;
+  readonly canOpenEditor: boolean;
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenTerminal?: (terminalId?: string) => void;
 }): ReadonlyArray<MenuItem> {
@@ -61,7 +66,8 @@ export function useThreadTerminalMenu(input: {
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
-  const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const settings = config?.settings;
   const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
   const workspaceRoot = project?.workspaceRoot ?? null;
   if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];
@@ -88,6 +94,28 @@ export function useThreadTerminalMenu(input: {
     });
   };
 
+  const worktreePath = resolvePreferredThreadWorktreePath({
+    threadShellWorktreePath: shell?.worktreePath ?? null,
+    threadDetailWorktreePath: detailWorktreePath ?? null,
+  });
+  const openNeovim = async () => {
+    if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+    const request = neovimTerminal({
+      ...threadRef,
+      workspaceRoot,
+      worktreePath,
+      uuid: randomUUID(),
+    });
+    const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.open, request, {
+      reportFailure: false,
+    });
+    if (result._tag === "Failure") {
+      void showAlert(m(msg`Open in ${{ editor: "Neovim" }}`), atomCommandFailureMessage(result, m));
+      return;
+    }
+    open(request.input.terminalId);
+  };
+
   const runScript = (script: ProjectScript) => {
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
     const terminalId = resolveProjectScriptTerminalId({
@@ -96,10 +124,6 @@ export function useThreadTerminalMenu(input: {
       hasRunningTerminal: menuSessions.some(
         (session) => session.status === "running" || session.status === "starting",
       ),
-    });
-    const worktreePath = resolvePreferredThreadWorktreePath({
-      threadShellWorktreePath: shell?.worktreePath ?? null,
-      threadDetailWorktreePath: detailWorktreePath ?? null,
     });
     stagePendingTerminalLaunch({
       target: { environmentId, threadId, terminalId },
@@ -149,6 +173,17 @@ export function useThreadTerminalMenu(input: {
             open(nextOpenTerminalId({ listedTerminalIds: listedIds, ...uniqueSuffix() }));
           },
         },
+    ...(input.canOpenEditor && config?.availableEditors.includes("nvim")
+      ? [
+          {
+            id: "terminal-neovim",
+            title: m(msg`Open in ${{ editor: "Neovim" }}`),
+            icon: "terminal",
+            disabled: !canOperate,
+            onPress: () => void openNeovim(),
+          },
+        ]
+      : []),
     ...scripts.map((script) => ({
       id: `terminal-script:${script.id}`,
       title: projectScriptMenuLabel(script, m),

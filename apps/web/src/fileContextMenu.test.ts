@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
+vi.mock("./neovim", () => ({ useNeovim: () => null }));
+
 const state = vi.hoisted(() => ({
   config: {
     availableEditors: ["cursor", "file-manager"],

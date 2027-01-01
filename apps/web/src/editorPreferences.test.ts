@@ -7,6 +7,8 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 
+vi.mock("./neovim", () => ({ useNeovim: () => null }));
+
 const state = vi.hoisted(() => ({
   allowed: new Set<string>(),
   run: vi.fn(),

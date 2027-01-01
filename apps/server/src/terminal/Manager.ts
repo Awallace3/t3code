@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ResourceMonitorProcessTableEntry } from "@t3tools/contracts/resourceTelemetry";
 import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
@@ -331,6 +332,7 @@ export interface ShellCandidate {
 }
 
 interface TerminalStartInput {
+  readonly neovim?: TerminalOpenInput["neovim"];
   readonly cwd: string;
   readonly worktreePath?: string | null;
   readonly cols: number;
@@ -893,7 +895,18 @@ const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(func
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
   terminalShell: string | undefined,
+  neovim: TerminalOpenInput["neovim"],
 ) {
+  if (neovim) {
+    const target = expandHomePath(neovim.path, yield* HostProcess.HomeDirectory);
+    const position = neovim.line ? [`+call cursor(${neovim.line},${neovim.column ?? 1})`] : [];
+    return [
+      {
+        shell: platform === "win32" ? "nvim.exe" : "nvim",
+        args: [...position, "--", target],
+      },
+    ];
+  }
   // This is an executable path, not a command line; spaces belong to the path.
   const name = terminalShell?.trim();
   // Windows node-pty checks the exact file name on PATH without appending .exe.
@@ -1054,13 +1067,16 @@ function deriveSubprocessInspectResult(
   const commandName = (pid: number) =>
     normalizeChildCommandName(snapshot.commandById.get(pid) ?? "", platform);
   const shellName = commandName(terminalPid);
+  // A directly launched editor owns the PTY even with no child processes.
+  const isNeovim = shell === "nvim" || shell === "nvim.exe";
   // `exec <command>` replaces the shell, leaving the command itself as the root.
   const rootIsCommand =
-    platform !== "win32" &&
-    shell !== null &&
-    shellName !== null &&
-    shellName !== normalizeChildCommandName(shell, platform) &&
-    !INTERACTIVE_SHELL_NAMES.has(shellName.replace(/^-/, ""));
+    isNeovim ||
+    (platform !== "win32" &&
+      shell !== null &&
+      shellName !== null &&
+      shellName !== normalizeChildCommandName(shell, platform) &&
+      !INTERACTIVE_SHELL_NAMES.has(shellName.replace(/^-/, "")));
   // Async prompt themes fork childless shell helpers that are not user commands;
   // a foreground job owns the terminal's process group, and an unknown one counts as foreground.
   // Windows never forks, so a shell-named child there is a nested shell.
@@ -1088,7 +1104,7 @@ function deriveSubprocessInspectResult(
       pending.push(pid);
     }
   }
-  const normalized = commandName(childPid);
+  const normalized = isNeovim ? "nvim" : commandName(childPid);
   return {
     hasRunningSubprocess: true,
     childCommand: normalized ? truncateTerminalWireLabel(normalized) : null,
@@ -3749,6 +3765,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               platform,
               baseEnv,
               session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+              input.neovim,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               withShellPreparationTimeout,
@@ -3830,6 +3847,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
               session.shell = spawnResult.shell;
+              if (input.neovim) {
+                session.hasRunningSubprocess = true;
+                session.childCommandLabel = "nvim";
+              }
               session.pid = processPid;
               session.status = "running";
               liveHistories.set(session.history, Deferred.makeUnsafe<void>());
@@ -4276,6 +4297,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             session,
             {
               cwd: input.cwd,
+              neovim: input.neovim,
               ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
               cols,
               rows,
@@ -4337,6 +4359,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         {
           cwd: input.cwd,
           worktreePath: liveSession.worktreePath,
+          neovim: input.neovim,
           cols: targetCols,
           rows: targetRows,
         },

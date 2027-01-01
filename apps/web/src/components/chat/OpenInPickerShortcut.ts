@@ -1,9 +1,13 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "../../state/session";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildRemoteOpenUrl, type EditorId } from "@t3tools/contracts/editor";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
+import { editorTargets } from "@t3tools/client-runtime/state/shell";
+import type { useNeovim } from "../../neovim";
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
@@ -42,14 +46,38 @@ export function registerOpenFavoriteEditorCommand(view: Window = window): () => 
   );
 }
 
+export function usePickerEditors(
+  environmentId: EnvironmentId,
+  availableEditors: readonly EditorId[],
+  neovim: ReturnType<typeof useNeovim>,
+) {
+  const remote = useRemoteOpenState(environmentId);
+  const remoteCapableEditors = useRemoteCapableEditors();
+  const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const effectiveEditors = editorTargets(
+    remote.mode === "local-exec"
+      ? canOperateHost
+        ? availableEditors
+        : []
+      : remote.mode === "remote-links"
+        ? remoteCapableEditors
+        : [],
+    neovim !== null,
+  );
+  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  return { remote, canOperateHost, effectiveEditors, preferredEditor, setPreferredEditor };
+}
+
 export function useOpenFavoriteEditorShortcut({
   enabled,
+  neovim = null,
   environmentId,
   keybindings,
   availableEditors,
   openInCwd,
 }: {
   enabled: boolean;
+  neovim?: ReturnType<typeof useNeovim>;
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
@@ -57,18 +85,13 @@ export function useOpenFavoriteEditorShortcut({
 }) {
   const m = useMessages();
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
-  // Matches the picker: remote editors run on the viewing machine.
-  const [preferredEditor] = usePreferredEditor(
-    remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
-  );
+  const { preferredEditor, remote } = usePickerEditors(environmentId, availableEditors, neovim);
   // Each chat opens its own checkout, so it hears the chord in the window that shows it only.
   const view = useOwnerWindow();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
   useEffect(() => {
-    if (!enabled || remote.mode === "remote-unavailable") return;
+    if (!enabled) return;
     const handler = (event: globalThis.KeyboardEvent) => {
       if (
         event.repeat ||
@@ -80,6 +103,12 @@ export function useOpenFavoriteEditorShortcut({
 
       event.preventDefault();
       const label = editorLabelForPlatform(preferredEditor, navigator.platform, m);
+      if (preferredEditor === "nvim") {
+        void neovim?.({ path: openInCwd }).then((result) => {
+          if (result._tag === "Success") announce(m(msg`Opened in ${{ editor: label }}`));
+        });
+        return;
+      }
       if (remote.mode === "remote-links") {
         const url = buildRemoteOpenUrl({
           editor: preferredEditor,
@@ -112,6 +141,7 @@ export function useOpenFavoriteEditorShortcut({
     environmentId,
     keybindings,
     openInCwd,
+    neovim,
     openInEditorMutation,
     preferredEditor,
     remote,
