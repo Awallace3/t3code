@@ -1,5 +1,5 @@
 import type { EditorId } from "@t3tools/contracts/editor";
-import { FolderClosedIcon } from "lucide-react";
+import { FolderClosedIcon, TerminalIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
@@ -79,6 +79,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
       Icon: AntigravityIcon,
       value: "antigravity",
       kind: "brand",
+    },
+    {
+      Icon: TerminalIcon,
+      value: "nvim",
+      kind: "generic",
     },
     {
       Icon: DevinIcon,

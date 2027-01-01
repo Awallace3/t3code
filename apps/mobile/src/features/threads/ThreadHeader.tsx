@@ -138,6 +138,20 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
+  if (
+    props.cwd &&
+    props.gitControls.onOpenNeovim &&
+    serverConfig?.availableEditors.includes("nvim")
+  ) {
+    actions.push({
+      accessibilityLabel: gt`Open in ${{ editor: "Neovim" }}`,
+      icon: "terminal",
+      subtitle: serverConfig.environment.label,
+      overflowOnly: true,
+      disabled: !props.gitControls.canOperateTerminal,
+      onPress: props.gitControls.onOpenNeovim,
+    });
+  }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,

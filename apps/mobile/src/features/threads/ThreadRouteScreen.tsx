@@ -1,4 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { neovimTerminal } from "@t3tools/client-runtime/state/terminal";
+import { terminalEnvironment } from "../../state/terminal";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -83,6 +85,7 @@ import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
 import {
+  atomCommandFailureMessage,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -1198,6 +1201,29 @@ function ThreadRouteContent(
     });
   };
 
+  const openTerminal = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
+  const handleOpenNeovim = async () => {
+    if (
+      !selectedThread ||
+      !selectedThreadProject ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)
+    )
+      return;
+    const request = neovimTerminal({
+      environmentId: selectedThread.environmentId,
+      threadId: selectedThread.id,
+      workspaceRoot: selectedThreadProject.workspaceRoot,
+      worktreePath: selectedThreadWorktreePath,
+      uuid: uuidv4(),
+    });
+    const result = await openTerminal(request);
+    if (result._tag === "Failure") {
+      Dialog.alert(gt`Open in ${{ editor: "Neovim" }}`, atomCommandFailureMessage(result, m));
+      return;
+    }
+    handleOpenTerminal(request.input.terminalId);
+  };
+
   const handleOpenNewTerminal = () => {
     if (
       !selectedThread ||
@@ -1299,6 +1325,7 @@ function ThreadRouteContent(
     terminalSessions: terminalMenuSessions,
     onOpenTerminal: handleOpenTerminal,
     onOpenNewTerminal: handleOpenNewTerminal,
+    onOpenNeovim: handleOpenNeovim,
     onRunProjectScript: handleRunProjectScript,
     onPull: gitActions.onPullSelectedThreadBranch,
     onRunAction: gitActions.onRunSelectedThreadGitAction,

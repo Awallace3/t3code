@@ -693,18 +693,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         }
       : {}),
   });
-  const terminalMenuItems = useThreadTerminalMenu({
-    threadRef,
-    navigation,
-    ...(canUseInspectorColumn
-      ? {
-          onOpenTerminal: (terminalId?: string) => {
-            setInspectorTerminalId(terminalId);
-            openInspectorMode("terminal");
-          },
-        }
-      : {}),
-  });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
@@ -727,6 +715,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [projection],
   );
   const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
+  const terminalMenuItems = useThreadTerminalMenu({
+    threadRef,
+    canOpenEditor: editorCwd !== null,
+    navigation,
+    ...(canUseInspectorColumn
+      ? {
+          onOpenTerminal: (terminalId?: string) => {
+            setInspectorTerminalId(terminalId);
+            openInspectorMode("terminal");
+          },
+        }
+      : {}),
+  });
   const openInDevin = async () => {
     if (editorCwd === null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return;

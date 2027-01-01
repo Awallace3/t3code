@@ -2094,6 +2094,17 @@ it.layer(
     }),
   );
 
+  it.effect("keeps Neovim paths literal and protects the editor from idle cleanup", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const path = "-c echo $HOME | quit:12";
+      yield* manager.open(openInput({ neovim: { path, line: 12, column: 3 } }));
+      expect(ptyAdapter.spawnInputs[0]?.shell).toMatch(/^nvim(?:\.exe)?$/);
+      expect(ptyAdapter.spawnInputs[0]?.args).toEqual(["+call cursor(12,3)", "--", path]);
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(true);
+    }),
+  );
+
   it.effect("prefers the configured terminal shell on win32", () =>
     Effect.gen(function* () {
       const shell = String.raw`C:\Program Files\Git\bin\bash.exe`;

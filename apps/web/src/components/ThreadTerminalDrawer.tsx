@@ -65,6 +65,7 @@ import { webGhosttyHost } from "~/terminal/ghostty/host";
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
 import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
+import { useNeovim } from "../neovim";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
 import {
@@ -568,6 +569,12 @@ function TerminalSessionViewport({
     readEnvironmentScope(environmentId, AuthTerminalOperateScope),
   );
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const neovim = useNeovim(environmentId);
+  const canOpenFileLink = useEffectEvent(
+    () =>
+      readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      (neovim !== null && readEnvironmentScope(environmentId, AuthTerminalOperateScope)),
+  );
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   // The hovered candidate's readings, longest first.
   const [hoveredLink, setHoveredLink] = useState<ReadonlyArray<string> | null>(null);
@@ -590,7 +597,7 @@ function TerminalSessionViewport({
   const readHostname = useEffectEvent(() => hostname);
   const readHomeDirectory = useEffectEvent(() => homeDirectory);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
-    canOpenHostEditor && canReadFilesystem
+    (canOpenHostEditor || neovim) && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
           resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
@@ -601,7 +608,7 @@ function TerminalSessionViewport({
   );
   const canActivateTerminalLink = useEffectEvent((text: string) => {
     if (isTerminalUrl(text)) return true;
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+    if (!canOpenFileLink()) return false;
     const exists = (query: (typeof linkMetadataQueries)[number] | undefined) => {
       const metadata = query ? AsyncResult.getOrElse(appAtomRegistry.get(query), () => null) : null;
       return metadata?.kind === "file" || metadata?.kind === "directory";
@@ -621,10 +628,7 @@ function TerminalSessionViewport({
   });
   const validateTerminalLink = useEffectEvent(async (text: string) => {
     if (isTerminalUrl(text)) return true;
-    if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
-    )
+    if (!canOpenFileLink() || !readEnvironmentScope(environmentId, AuthFilesystemReadScope))
       return false;
     const query = getFileMetadataQueryAtom(
       environmentId,
@@ -1237,11 +1241,7 @@ function TerminalSessionViewport({
       }
 
       function handleLinkActivate(text: string, event: MouseEvent): void {
-        if (
-          !isTerminalUrl(text) &&
-          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-        )
-          return;
+        if (!isTerminalUrl(text) && !canOpenFileLink()) return;
         const latestTerminal = terminalRef.current;
         if (!latestTerminal) return;
         if (isTerminalUrl(text)) {

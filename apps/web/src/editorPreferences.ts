@@ -17,6 +17,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import { editorTargets } from "@t3tools/client-runtime/state/shell";
+import { useNeovim } from "./neovim";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { readEnvironmentScope } from "./state/session";
@@ -80,7 +82,7 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
   }
   if (stored && availableEditorIds.has(stored)) return stored;
   const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
-  if (editor) {
+  if (editor && !stored) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
     } catch (error) {
@@ -96,6 +98,7 @@ export function useOpenInPreferredEditor(
   projectRoot?: string,
 ) {
   const m = useMessages();
+  const neovim = useNeovim(environmentId);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
@@ -108,6 +111,7 @@ export function useOpenInPreferredEditor(
     AtomCommandResult<
       EditorId,
       | OpenInEditorError
+      | AtomCommandFailure<Awaited<ReturnType<NonNullable<typeof neovim>>>>
       | PreferredEditorEnvironmentRequiredError
       | PreferredEditorUnavailableError
       | EnvironmentAuthorizationError
@@ -122,7 +126,8 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    const canOperateHost = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+    if (!canOperateHost && !neovim) {
       return AsyncResult.failure(
         Cause.fail(
           new EnvironmentAuthorizationError({
@@ -132,7 +137,9 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
-    const editor = resolveAndPersistPreferredEditor(availableEditors);
+    const editor = resolveAndPersistPreferredEditor(
+      editorTargets(canOperateHost ? availableEditors : [], neovim !== null),
+    );
     if (!editor) {
       return AsyncResult.failure(
         Cause.fail(
@@ -146,6 +153,16 @@ export function useOpenInPreferredEditor(
     }
     const uri = /^file:\/\//iu.test(targetPath) ? parseFileUrlHref(targetPath) : null;
     const { line, column } = uri ? splitFilePathPosition("", uri.hash) : {};
+    if (editor === "nvim" && neovim) {
+      const target = uri
+        ? { path: safeDecodeURIComponent(uri.path), line, column }
+        : options?.exactPath
+          ? { path: targetPath }
+          : splitFilePathPosition(targetPath);
+      const opened = await neovim(target);
+      if (opened._tag === "Failure") return AsyncResult.failure(opened.cause);
+      return AsyncResult.success(editor);
+    }
     const result = await openInEditor({
       environmentId,
       input: {
